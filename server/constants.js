@@ -22,4 +22,11 @@ export const STATUS_LABELS = {
 
 export const CATEGORY_ICONS = ['burger', 'pizza', 'wrap', 'dessert', 'drink', 'grill', 'salad', 'coffee', 'other'];
 
+export const PAYMENT_METHODS = ['CASH', 'CARD'];
+
+export const PAYMENT_LABELS = {
+  CASH: 'Cash on Delivery',
+  CARD: 'Card payment',
+};
+
 export const CURRENCY = 'OMR';

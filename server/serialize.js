@@ -1,4 +1,4 @@
-import { STATUS_FLOW, STATUS_LABELS } from './constants.js';
+import { PAYMENT_LABELS, STATUS_FLOW, STATUS_LABELS } from './constants.js';
 
 /** Baisa (1/1000 OMR) stored as integer, exposed as OMR with 3 decimals. */
 export function omr(baisa) {
@@ -22,6 +22,16 @@ export function settingsOut(row) {
     is_open: !!row.is_open,
     primary_color: row.primary_color,
     accent_color: row.accent_color,
+    secondary_color: row.secondary_color || '#FFB703',
+    background_color: row.background_color || '#FFF8F3',
+    button_color: row.button_color || row.primary_color,
+    text_color: row.text_color || '#241A12',
+    theme_preset: row.theme_preset || 'orange',
+    alarm_sound: row.alarm_sound || 'alarm',
+    alarm_volume:
+      row.alarm_volume === null || row.alarm_volume === undefined ? 0.85 : Number(row.alarm_volume),
+    alarm_max_seconds:
+      row.alarm_max_seconds === null || row.alarm_max_seconds === undefined ? 300 : Number(row.alarm_max_seconds),
     address: row.address || '',
     updated_at: row.updated_at,
   };
@@ -102,6 +112,12 @@ export function orderOut(row, items = [], events = []) {
       row.delivery_longitude === null || row.delivery_longitude === undefined ? null : Number(row.delivery_longitude),
     acknowledged: !!row.acknowledged_at,
     acknowledged_at: row.acknowledged_at || null,
+    payment_method: row.payment_method || 'CASH',
+    payment_method_label: PAYMENT_LABELS[row.payment_method || 'CASH'] || 'Cash on Delivery',
+    payment_status: row.payment_status || 'UNPAID',
+    paid: (row.payment_status || 'UNPAID') === 'PAID',
+    paid_at: row.paid_at || null,
+    payment_reference: row.payment_reference || null,
     notes: row.notes || '',
     admin_notes: row.admin_notes || '',
     subtotal: omr(row.subtotal_baisa),

@@ -6,6 +6,7 @@ import { initDb } from './db.js';
 import { seedIfEmpty } from './seed.js';
 import publicRoutes from './routes/public.js';
 import adminRoutes from './routes/admin.js';
+import paymentsWebhookRoutes from './routes/payments-webhook.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(here, '..');
@@ -41,6 +42,10 @@ export async function createApp({ seed = true } = {}) {
     res.set('Permissions-Policy', 'geolocation=(self), microphone=(), camera=()');
     next();
   });
+
+  // Stripe webhooks must receive the exact raw body to verify the signature, so
+  // this mount sits before the JSON parser.
+  app.use('/api/payments/webhook', paymentsWebhookRoutes);
 
   app.use(express.json({ limit: '3mb' }));
 
