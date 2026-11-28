@@ -1,4 +1,5 @@
 import { Navigate, Outlet, Route, Routes } from 'react-router-dom';
+import '../admin.css';
 import { AdminAuthProvider, useAdminAuth } from './auth.jsx';
 import AdminLayout from './AdminLayout.jsx';
 import Login from './Login.jsx';
