@@ -190,13 +190,6 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
   failure_count INTEGER NOT NULL DEFAULT 0
 );
 
-/* Server-side secrets that must survive restarts (VAPID key pair). */
-CREATE TABLE IF NOT EXISTS app_secrets (
-  key TEXT PRIMARY KEY,
-  value TEXT NOT NULL,
-  created_at TEXT NOT NULL
-);
-
 CREATE INDEX IF NOT EXISTS idx_food_restaurant ON food_items(restaurant_id);
 CREATE INDEX IF NOT EXISTS idx_food_category ON food_items(category_id);
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
