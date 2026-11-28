@@ -4,6 +4,9 @@ import { all, get, run, tx } from '../db.js';
 import { isSecureRequest, parseCookies, rateLimit, sameOriginOnly } from '../auth.js';
 import { foodOut, orderOut, restaurantOut, settingsOut, omr } from '../serialize.js';
 import { broadcast } from '../events.js';
+import { PAYMENT_METHODS } from '../constants.js';
+import { cardPaymentsEnabled, createCheckoutSession, publicPaymentConfig, retrieveCheckoutSession } from '../payments.js';
+import { notifyNewOrder } from '../push.js';
 
 const router = Router();
 const now = () => new Date().toISOString();
@@ -224,7 +227,7 @@ function generateOrderNumber() {
   return `MF-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
 }
 
-router.post('/orders', rateLimit({ key: 'create-order', limit: 30, windowMs: 10 * 60 * 1000 }), sameOriginOnly, (req, res) => {
+router.post('/orders', rateLimit({ key: 'create-order', limit: 30, windowMs: 10 * 60 * 1000 }), sameOriginOnly, async (req, res) => {
   const body = req.body || {};
   const settings = settingsRow();
   if (!settings) return res.status(503).json({ error: 'Store is not configured yet.' });
@@ -238,6 +241,13 @@ router.post('/orders', rateLimit({ key: 'create-order', limit: 30, windowMs: 10 
   const customerPhone = String(body.customer_phone || '').trim();
   const deliveryAddress = String(body.delivery_address || '').trim();
   const notes = String(body.notes || '').trim();
+  const paymentMethod = String(body.payment_method || 'CASH').trim().toUpperCase();
+  if (!PAYMENT_METHODS.includes(paymentMethod)) {
+    return res.status(400).json({ error: 'Please choose Cash on Delivery or Card payment.' });
+  }
+  if (paymentMethod === 'CARD' && !cardPaymentsEnabled()) {
+    return res.status(503).json({ error: 'Card payment is not available yet. Please choose Cash on Delivery.' });
+  }
 
   const latitude = parseCoord(body.delivery_latitude, 90);
   const longitude = parseCoord(body.delivery_longitude, 180);
@@ -331,9 +341,9 @@ router.post('/orders', rateLimit({ key: 'create-order', limit: 30, windowMs: 10 
     const orderId = run(
       `INSERT INTO orders
         (order_number, customer_id, restaurant_id, restaurant_name, status, customer_name, customer_phone,
-         delivery_address, delivery_latitude, delivery_longitude, customer_token,
+         delivery_address, delivery_latitude, delivery_longitude, customer_token, payment_method, payment_status,
          notes, admin_notes, subtotal_baisa, delivery_fee_baisa, total_baisa, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 'NEW', ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, 'NEW', ?, ?, ?, ?, ?, ?, ?, 'UNPAID', ?, '', ?, ?, ?, ?, ?)`,
       [
         orderNumber,
         customerId,
@@ -345,6 +355,7 @@ router.post('/orders', rateLimit({ key: 'create-order', limit: 30, windowMs: 10 
         latitude,
         longitude,
         tokenHash(deviceToken),
+        paymentMethod,
         notes,
         subtotalBaisa,
         deliveryFee,
@@ -374,7 +385,31 @@ router.post('/orders', rateLimit({ key: 'create-order', limit: 30, windowMs: 10 
   const payload = orderDetail(order);
   // Push the new order to every open admin panel (repeating alarm + banner).
   broadcast('order.created', { order: payload });
-  res.status(201).json({ order: payload });
+  // Background alert for admin devices whose dashboard is closed or signed out.
+  // Fire-and-forget: a push problem must never fail the customer's order.
+  notifyNewOrder({ ...payload, total_omr: payload.total }).catch(() => {});
+
+  let payment = null;
+  if (paymentMethod === 'CARD') {
+    try {
+      const baseUrl = `${isSecureRequest(req) ? 'https' : 'http'}://${req.get('host')}`;
+      const session = await createCheckoutSession({ order, baseUrl });
+      if (session?.id) {
+        run('UPDATE orders SET payment_reference = ? WHERE id = ?', [String(session.id), order.id]);
+        payment = { provider: 'stripe', checkout_url: session.url, session_id: session.id };
+      }
+    } catch (error) {
+      payment = {
+        provider: 'stripe',
+        error: String(error?.message || 'Could not start the card payment. Please retry from your order page.'),
+      };
+    }
+  }
+
+  return res.status(201).json({
+    order: orderDetail(get('SELECT * FROM orders WHERE id = ?', [order.id])),
+    payment,
+  });
 });
 
 router.get('/orders/:orderNumber', (req, res) => {
@@ -416,6 +451,71 @@ router.get('/my/orders/:orderNumber', (req, res) => {
 
 /* Reverse geocoding proxy (OpenStreetMap Nominatim, no API key required). */
 const geocodeCache = new Map();
+
+router.get('/payment-config', (req, res) => {
+  res.json(publicPaymentConfig());
+});
+
+/** Server-side confirmation that Stripe actually charged this order. */
+router.get('/payments/verify', async (req, res) => {
+  const sessionId = String(req.query.session_id || '').trim();
+  const orderNumber = String(req.query.order_number || '').trim();
+  if (!sessionId || !orderNumber) return res.status(400).json({ error: 'Missing payment reference.' });
+  if (!cardPaymentsEnabled()) return res.status(503).json({ error: 'Card payments are not configured.' });
+  const order = get('SELECT * FROM orders WHERE order_number = ?', [orderNumber]);
+  if (!order) return res.status(404).json({ error: 'Order not found.' });
+  try {
+    const session = await retrieveCheckoutSession(sessionId);
+    if (!session || String(session.client_reference_id) !== String(order.id)) {
+      return res.status(400).json({ error: 'That payment does not belong to this order.' });
+    }
+    if (session.payment_status === 'paid' && order.payment_status !== 'PAID') {
+      const at = now();
+      run(
+        "UPDATE orders SET payment_status = 'PAID', paid_at = ?, payment_reference = ?, updated_at = ? WHERE id = ?",
+        [at, String(session.payment_intent || session.id || ''), at, order.id],
+      );
+      const updated = get('SELECT * FROM orders WHERE id = ?', [order.id]);
+      broadcast('order.updated', { order: orderDetail(updated) });
+      return res.json({ paid: true, order: orderDetail(updated) });
+    }
+    return res.json({
+      paid: order.payment_status === 'PAID',
+      payment_status: session.payment_status,
+      order: orderDetail(order),
+    });
+  } catch (error) {
+    return res.status(502).json({ error: String(error?.message || 'Could not confirm the card payment.') });
+  }
+});
+
+/** Restart a card payment for an unpaid order. Ownership is proven with the
+ *  order number plus the phone number used for the order. */
+router.post(
+  '/payments/checkout',
+  rateLimit({ key: 'pay-checkout', limit: 20, windowMs: 10 * 60 * 1000 }),
+  sameOriginOnly,
+  async (req, res) => {
+    if (!cardPaymentsEnabled()) return res.status(503).json({ error: 'Card payments are not configured.' });
+    const orderNumber = String(req.body?.order_number || '').trim();
+    const phone = digits(req.body?.phone);
+    const order = get('SELECT * FROM orders WHERE order_number = ?', [orderNumber]);
+    if (!order || !phone || digits(order.customer_phone) !== phone) {
+      return res.status(404).json({ error: 'We could not find that order for this phone number.' });
+    }
+    if (order.payment_method !== 'CARD') return res.status(400).json({ error: 'This order is paid in cash on delivery.' });
+    if (order.payment_status === 'PAID') return res.status(409).json({ error: 'This order is already paid.' });
+    if (order.status === 'CANCELLED') return res.status(409).json({ error: 'This order was cancelled.' });
+    try {
+      const baseUrl = `${isSecureRequest(req) ? 'https' : 'http'}://${req.get('host')}`;
+      const session = await createCheckoutSession({ order, baseUrl });
+      run('UPDATE orders SET payment_reference = ? WHERE id = ?', [String(session.id), order.id]);
+      return res.json({ checkout_url: session.url });
+    } catch (error) {
+      return res.status(502).json({ error: String(error?.message || 'Could not start the card payment.') });
+    }
+  },
+);
 
 router.get('/geo/reverse', rateLimit({ key: 'geo-reverse', limit: 90, windowMs: 10 * 60 * 1000 }), async (req, res) => {
   const latitude = parseCoord(req.query.lat, 90);
