@@ -1,0 +1,241 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import initSqlJs from 'sql.js';
+
+const require = createRequire(import.meta.url);
+
+function resolveSqlDist() {
+  try {
+    return path.dirname(require.resolve('sql.js'));
+  } catch {
+    return path.join(process.cwd(), 'node_modules', 'sql.js', 'dist');
+  }
+}
+
+const SQL_DIST = resolveSqlDist();
+const DEFAULT_FILE = process.env.DB_FILE || path.join(process.env.DATA_DIR || path.join(process.cwd(), 'data'), 'myfood.sqlite');
+
+let SQL = null;
+let db = null;
+let dbFile = DEFAULT_FILE;
+let inTransaction = false;
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS admins (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  username TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  display_name TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token TEXT PRIMARY KEY,
+  admin_id INTEGER NOT NULL REFERENCES admins(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS business_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  business_name TEXT NOT NULL DEFAULT 'MY FOOD',
+  tagline TEXT,
+  logo_url TEXT,
+  phone TEXT,
+  whatsapp TEXT,
+  currency TEXT NOT NULL DEFAULT 'OMR',
+  delivery_fee_baisa INTEGER NOT NULL DEFAULT 500,
+  min_order_baisa INTEGER NOT NULL DEFAULT 0,
+  is_open INTEGER NOT NULL DEFAULT 1,
+  primary_color TEXT NOT NULL DEFAULT '#0E5C4A',
+  accent_color TEXT NOT NULL DEFAULT '#E8A33D',
+  address TEXT,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS customers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  phone TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS delivery_addresses (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+  label TEXT,
+  address_text TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS restaurants (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  description TEXT,
+  image_url TEXT,
+  cuisine TEXT,
+  is_open INTEGER NOT NULL DEFAULT 1,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS categories (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE,
+  icon TEXT NOT NULL DEFAULT 'other',
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS food_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  restaurant_id INTEGER NOT NULL REFERENCES restaurants(id) ON DELETE CASCADE,
+  category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
+  name TEXT NOT NULL,
+  description TEXT,
+  price_baisa INTEGER NOT NULL,
+  old_price_baisa INTEGER,
+  image_url TEXT,
+  is_available INTEGER NOT NULL DEFAULT 1,
+  is_featured INTEGER NOT NULL DEFAULT 0,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS orders (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_number TEXT NOT NULL UNIQUE,
+  customer_id INTEGER NOT NULL REFERENCES customers(id),
+  restaurant_id INTEGER REFERENCES restaurants(id) ON DELETE SET NULL,
+  restaurant_name TEXT,
+  status TEXT NOT NULL DEFAULT 'NEW' CHECK (status IN ('NEW','ACCEPTED','PREPARING','READY','OUT_FOR_DELIVERY','DELIVERED','CANCELLED')),
+  customer_name TEXT NOT NULL,
+  customer_phone TEXT NOT NULL,
+  delivery_address TEXT NOT NULL,
+  notes TEXT,
+  admin_notes TEXT,
+  subtotal_baisa INTEGER NOT NULL,
+  delivery_fee_baisa INTEGER NOT NULL,
+  total_baisa INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS order_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  food_item_id INTEGER REFERENCES food_items(id) ON DELETE SET NULL,
+  name TEXT NOT NULL,
+  price_baisa INTEGER NOT NULL,
+  quantity INTEGER NOT NULL,
+  line_total_baisa INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS order_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  status TEXT NOT NULL,
+  note TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS uploads (
+  id TEXT PRIMARY KEY,
+  mime TEXT NOT NULL,
+  data BLOB NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_food_restaurant ON food_items(restaurant_id);
+CREATE INDEX IF NOT EXISTS idx_food_category ON food_items(category_id);
+CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
+CREATE INDEX IF NOT EXISTS idx_orders_phone ON orders(customer_phone);
+CREATE INDEX IF NOT EXISTS idx_order_items_order ON order_items(order_id);
+`;
+
+export async function initDb(options = {}) {
+  if (db) return;
+  dbFile = options.file || DEFAULT_FILE;
+  SQL = await initSqlJs({ locateFile: (file) => path.join(SQL_DIST, file) });
+  fs.mkdirSync(path.dirname(dbFile), { recursive: true });
+  if (fs.existsSync(dbFile)) {
+    db = new SQL.Database(fs.readFileSync(dbFile));
+  } else {
+    db = new SQL.Database();
+  }
+  db.run('PRAGMA foreign_keys = ON');
+  db.run(SCHEMA);
+  persist();
+}
+
+export function isReady() {
+  return db !== null;
+}
+
+export function persist() {
+  if (!db || !dbFile) return;
+  const bytes = Buffer.from(db.export());
+  const tmp = `${dbFile}.tmp`;
+  fs.writeFileSync(tmp, bytes);
+  fs.renameSync(tmp, dbFile);
+}
+
+export function all(sql, params = []) {
+  const stmt = db.prepare(sql);
+  try {
+    stmt.bind(params);
+    const rows = [];
+    while (stmt.step()) rows.push(stmt.getAsObject());
+    return rows;
+  } finally {
+    stmt.free();
+  }
+}
+
+export function get(sql, params = []) {
+  return all(sql, params)[0];
+}
+
+export function run(sql, params = []) {
+  db.run(sql, params);
+  const changes = db.getRowsModified();
+  const idRow = all('SELECT last_insert_rowid() AS id')[0];
+  if (!inTransaction) persist();
+  return { changes, lastInsertRowid: Number(idRow?.id || 0) };
+}
+
+export function tx(fn) {
+  db.run('BEGIN');
+  inTransaction = true;
+  try {
+    const result = fn();
+    db.run('COMMIT');
+    inTransaction = false;
+    persist();
+    return result;
+  } catch (error) {
+    inTransaction = false;
+    try {
+      db.run('ROLLBACK');
+    } catch {
+      /* ignore rollback failure */
+    }
+    throw error;
+  }
+}
+
+export function resetForTests() {
+  if (!db) return;
+  db.close();
+  db = null;
+  if (fs.existsSync(dbFile)) fs.rmSync(dbFile, { force: true });
+}
+
+export function dbPath() {
+  return dbFile;
+}
