@@ -35,6 +35,23 @@ export default function Cart() {
   const [picking, setPicking] = useState(false);
   const [geoBusy, setGeoBusy] = useState(false);
   const [geoError, setGeoError] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState('CASH');
+  const [paymentConfig, setPaymentConfig] = useState({ card_enabled: false, card_note: '' });
+
+  // Card payment is only offered when the gateway is actually configured on the
+  // server, so a card option is never shown that cannot really charge.
+  useEffect(() => {
+    let alive = true;
+    api
+      .get('/api/payment-config')
+      .then((data) => {
+        if (alive) setPaymentConfig(data || { card_enabled: false, card_note: '' });
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   useEffect(() => {
     try {
@@ -134,6 +151,7 @@ export default function Cart() {
         delivery_latitude: customer.latitude,
         delivery_longitude: customer.longitude,
         notes: customer.notes.trim(),
+        payment_method: paymentMethod,
       });
       const order = data.order;
       try {
@@ -147,6 +165,12 @@ export default function Cart() {
       }
       clear();
       refreshSettings();
+      if (data.payment?.checkout_url) {
+        // Real gateway redirect: the order stays UNPAID until the payment
+        // provider confirms the charge server-side.
+        window.location.assign(data.payment.checkout_url);
+        return;
+      }
       navigate(`/order/${order.order_number}`, { replace: true, state: { order } });
     } catch (err) {
       setServerError(err.message || 'Could not place the order.');
@@ -361,6 +385,49 @@ export default function Cart() {
         </section>
 
         <section className="section">
+          <div className="section-head">
+            <h2>Payment method</h2>
+          </div>
+          <div className="pay-options">
+            <button
+              type="button"
+              className={`pay-option ${paymentMethod === 'CASH' ? 'active' : ''}`}
+              onClick={() => setPaymentMethod('CASH')}
+              aria-pressed={paymentMethod === 'CASH'}
+            >
+              <span className="pay-icon">
+                <Icon name="cash" size={18} />
+              </span>
+              <span className="pay-text">
+                <strong>Cash on Delivery</strong>
+                <span className="tiny muted">Pay the rider when your food arrives</span>
+              </span>
+              <span className="pay-radio" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className={`pay-option ${paymentMethod === 'CARD' ? 'active' : ''}`}
+              onClick={() => paymentConfig.card_enabled && setPaymentMethod('CARD')}
+              disabled={!paymentConfig.card_enabled}
+              aria-pressed={paymentMethod === 'CARD'}
+            >
+              <span className="pay-icon">
+                <Icon name="card" size={18} />
+              </span>
+              <span className="pay-text">
+                <strong>Card Payment</strong>
+                <span className="tiny muted">
+                  {paymentConfig.card_enabled
+                    ? 'Pay securely by card now'
+                    : paymentConfig.card_note || 'Card payment is not available yet'}
+                </span>
+              </span>
+              <span className="pay-radio" aria-hidden="true" />
+            </button>
+          </div>
+        </section>
+
+        <section className="section">
           <div className="card">
             <div className="summary-row">
               <span>Subtotal ({count} item{count === 1 ? '' : 's'})</span>
@@ -403,7 +470,9 @@ export default function Cart() {
               {placing ? 'Placing order…' : `Place order · ${money(total)} OMR`}
             </button>
             <p className="tiny muted" style={{ textAlign: 'center', marginTop: 10 }}>
-              Cash on delivery · We will call you to confirm
+              {paymentMethod === 'CARD'
+                ? 'You will be redirected to our secure card payment page'
+                : 'Cash on delivery · We will call you to confirm'}
             </p>
           </div>
         </section>
