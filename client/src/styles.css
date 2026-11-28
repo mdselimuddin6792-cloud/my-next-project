@@ -1558,3 +1558,165 @@ p {
     transform: none;
   }
 }
+
+/* --- delivery location picker --- */
+.map-shell {
+  position: relative;
+  border-radius: var(--radius);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background: #eef2f0;
+  margin-top: 8px;
+}
+
+.map-canvas {
+  width: 100%;
+  z-index: 0;
+}
+
+.map-hint {
+  position: absolute;
+  inset: auto 10px 10px 10px;
+  z-index: 500;
+  background: rgba(20, 32, 28, 0.74);
+  color: #fff;
+  font-size: 0.72rem;
+  padding: 6px 10px;
+  border-radius: 999px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.map-pin {
+  background: transparent;
+  border: 0;
+}
+
+.map-pin-dot {
+  display: block;
+  width: 18px;
+  height: 18px;
+  border-radius: 50% 50% 50% 0;
+  transform: rotate(-45deg);
+  background: var(--brand);
+  border: 2px solid #fff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+.loc-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.loc-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--brand-soft);
+  color: var(--brand-dark);
+  font-size: 0.8rem;
+}
+
+.loc-chip span {
+  flex: 1;
+  min-width: 0;
+}
+
+.order-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.order-summary {
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.order-link:active .order-summary {
+  transform: scale(0.99);
+}
+
+/* --- admin new-order alert --- */
+.admin-alert {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  background: var(--danger);
+  color: #fff;
+  box-shadow: var(--shadow);
+  animation: alertPulse 1.6s ease-in-out infinite;
+}
+
+.admin-alert-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.18);
+  flex: none;
+}
+
+.admin-alert-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+
+.admin-alert-body .tiny {
+  opacity: 0.92;
+}
+
+.admin-alert .btn {
+  background: #fff;
+  color: var(--danger);
+  border: 0;
+  flex: none;
+}
+
+.admin-audio-hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 14px 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 0.78rem;
+}
+
+.admin-icon-btn.off {
+  color: var(--muted);
+  opacity: 0.75;
+}
+
+.new-pill {
+  background: var(--danger);
+  color: #fff;
+  font-size: 0.62rem;
+  padding: 2px 7px;
+  border-radius: 999px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.order-card.NEW {
+  box-shadow: 0 0 0 2px var(--danger-soft), var(--shadow-sm);
+}
+
+@keyframes alertPulse {
+  0%,
+  100% {
+    filter: brightness(1);
+  }
+  50% {
+    filter: brightness(1.12);
+  }
+}

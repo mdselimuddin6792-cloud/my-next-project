@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import Icon from '../components/Icon.jsx';
 import { api } from '../api.js';
-import { useSettings } from '../settings.jsx';
+import { money, timeAgo, useSettings } from '../settings.jsx';
+import { useToast } from '../components/ui.jsx';
 import { useAdminAuth } from './auth.jsx';
+import { startAlarm, stopAlarm, unlockAudio } from './orderAlarm.js';
 
 const tabs = [
   { to: '/admin', label: 'Dashboard', end: true },
@@ -15,38 +17,152 @@ const tabs = [
   { to: '/admin/settings', label: 'Settings' },
 ];
 
+const SOUND_KEY = 'myfood.admin.sound';
+
+const readSound = () => {
+  try {
+    return window.localStorage.getItem(SOUND_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+};
+
+const parseEvent = (raw) => {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+};
+
 export default function AdminLayout() {
   const { admin, logout } = useAdminAuth();
   const { settings } = useSettings();
   const navigate = useNavigate();
-  const [newOrders, setNewOrders] = useState(0);
+  const { push } = useToast();
+
+  // Orders that arrived and have not been opened yet. Drives both the banner
+  // and the repeating alarm.
+  const [pending, setPending] = useState([]);
+  const [soundOn, setSoundOn] = useState(readSound);
+  const [audioBlocked, setAudioBlocked] = useState(false);
+  const [live, setLive] = useState(false);
+
+  const pendingRef = useRef(pending);
+  pendingRef.current = pending;
+  const soundRef = useRef(soundOn);
+  soundRef.current = soundOn;
+
+  const loadPending = useCallback(async () => {
+    try {
+      const data = await api.get('/api/admin/orders?status=NEW&unacknowledged=1');
+      setPending(data.orders || []);
+    } catch {
+      /* keep whatever the banner already shows */
+    }
+  }, []);
 
   useEffect(() => {
-    let alive = true;
-    const load = async () => {
-      try {
-        const data = await api.get('/api/admin/stats');
-        if (alive) setNewOrders(data.status_counts?.NEW || 0);
-      } catch {
-        /* keep the last known count */
-      }
+    loadPending();
+  }, [loadPending]);
+
+  // Real-time feed: the admin panel hears about a new order the moment it is
+  // saved, without polling or refreshing.
+  useEffect(() => {
+    let source = null;
+    let stopped = false;
+
+    const connect = () => {
+      if (stopped) return;
+      source = new EventSource('/api/admin/events');
+      source.addEventListener('open', () => setLive(true));
+      source.addEventListener('error', () => setLive(false));
+
+      source.addEventListener('order.created', (event) => {
+        const order = parseEvent(event.data)?.order;
+        if (!order || order.acknowledged) return;
+        setPending((prev) => (prev.some((row) => row.id === order.id) ? prev : [order, ...prev]));
+        push(`New order ${order.order_number} · ${money(order.total)} OMR`, 'info');
+      });
+
+      source.addEventListener('order.updated', (event) => {
+        const order = parseEvent(event.data)?.order;
+        if (!order) return;
+        setPending((prev) =>
+          order.acknowledged || order.status !== 'NEW' ? prev.filter((row) => row.id !== order.id) : prev,
+        );
+      });
+
+      source.addEventListener('order.acknowledged', (event) => {
+        const id = parseEvent(event.data)?.id;
+        setPending((prev) => prev.filter((row) => row.id !== id));
+      });
     };
-    load();
-    const timer = window.setInterval(load, 20000);
-    const onFocus = () => load();
-    window.addEventListener('focus', onFocus);
-    document.addEventListener('visibilitychange', onFocus);
+
+    connect();
+    // Safety net for sleeping phones / proxies that drop the stream.
+    const poll = window.setInterval(() => {
+      if (!source || source.readyState === EventSource.CLOSED || !live) loadPending();
+    }, 20000);
+
     return () => {
-      alive = false;
-      window.clearInterval(timer);
-      window.removeEventListener('focus', onFocus);
-      document.removeEventListener('visibilitychange', onFocus);
+      stopped = true;
+      window.clearInterval(poll);
+      source?.close();
+    };
+  }, [loadPending, push, live]);
+
+  // Alarm follows the unacknowledged list: rings while orders are waiting,
+  // stops as soon as the admin opens them.
+  useEffect(() => {
+    if (!pending.length || !soundOn) {
+      stopAlarm();
+      return;
+    }
+    setAudioBlocked(!startAlarm());
+  }, [pending.length, soundOn]);
+
+  // Browsers need one gesture before audio may play; the admin signs in with one.
+  useEffect(() => {
+    const unlock = () => {
+      unlockAudio();
+      if (pendingRef.current.length && soundRef.current) setAudioBlocked(!startAlarm());
+    };
+    window.addEventListener('pointerdown', unlock, { once: true });
+    window.addEventListener('keydown', unlock, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+      stopAlarm();
     };
   }, []);
 
+  const toggleSound = () => {
+    const next = !soundOn;
+    setSoundOn(next);
+    try {
+      window.localStorage.setItem(SOUND_KEY, next ? 'on' : 'off');
+    } catch {
+      /* ignore storage errors */
+    }
+    if (!next) {
+      stopAlarm();
+      setAudioBlocked(false);
+      return;
+    }
+    unlockAudio();
+    if (pendingRef.current.length) setAudioBlocked(!startAlarm());
+  };
+
   const signOut = async () => {
+    stopAlarm();
     await logout();
     navigate('/admin/login', { replace: true });
+  };
+
+  const openNewest = () => {
+    const newest = pending[0];
+    navigate(newest ? `/admin/orders?status=NEW&open=${newest.id}` : '/admin/orders?status=NEW');
   };
 
   return (
@@ -58,8 +174,21 @@ export default function AdminLayout() {
           </span>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div className="brand-name">{settings.business_name || 'MY FOOD'}</div>
-            <div className="brand-tag">Admin · {admin?.username || 'owner'}</div>
+            <div className="brand-tag">
+              Admin · {admin?.username || 'owner'}
+              {live ? ' · live' : ''}
+            </div>
           </div>
+          <button
+            type="button"
+            className={`admin-icon-btn${soundOn ? '' : ' off'}`}
+            onClick={toggleSound}
+            title={soundOn ? 'Mute new order alarm' : 'Unmute new order alarm'}
+            aria-label={soundOn ? 'Mute new order alarm' : 'Unmute new order alarm'}
+            aria-pressed={soundOn}
+          >
+            <Icon name={soundOn ? 'bell' : 'bell-off'} size={17} />
+          </button>
           <Link to="/" className="admin-icon-btn" title="Open customer app" aria-label="Open customer app">
             <Icon name="eye" size={17} />
           </Link>
@@ -76,11 +205,51 @@ export default function AdminLayout() {
               className={({ isActive }) => `admin-tab${isActive ? ' active' : ''}`}
             >
               {tab.label}
-              {tab.badge === 'new' && newOrders > 0 ? <span className="admin-tab-count">{newOrders}</span> : null}
+              {tab.badge === 'new' && pending.length > 0 ? <span className="admin-tab-count">{pending.length}</span> : null}
             </NavLink>
           ))}
         </nav>
       </header>
+
+      {pending.length ? (
+        <div className="admin-alert" role="alert" aria-live="assertive">
+          <span className="admin-alert-icon">
+            <Icon name="bell" size={18} />
+          </span>
+          <div className="admin-alert-body">
+            <strong>
+              {pending.length} new order{pending.length === 1 ? '' : 's'}
+            </strong>
+            <span className="tiny">
+              {pending
+                .slice(0, 2)
+                .map((order) => `${order.order_number} · ${money(order.total)} OMR · ${timeAgo(order.created_at)}`)
+                .join('   ')}
+            </span>
+          </div>
+          <button type="button" className="btn btn-sm" onClick={openNewest}>
+            Open
+          </button>
+        </div>
+      ) : null}
+
+      {pending.length && audioBlocked ? (
+        <div className="admin-audio-hint">
+          <Icon name="alert" size={15} />
+          <span style={{ flex: 1 }}>Your browser blocked the alarm sound until you interact with the page.</span>
+          <button
+            type="button"
+            className="link-btn"
+            onClick={() => {
+              unlockAudio();
+              setAudioBlocked(!startAlarm());
+            }}
+          >
+            Enable sound
+          </button>
+        </div>
+      ) : null}
+
       <main className="admin-body">
         <Outlet />
       </main>

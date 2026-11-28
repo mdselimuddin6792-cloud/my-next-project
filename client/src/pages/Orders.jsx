@@ -1,83 +1,121 @@
-import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import Icon from '../components/Icon.jsx';
 import BottomNav from '../components/BottomNav.jsx';
-import { useToast } from '../components/ui.jsx';
+import { api } from '../api.js';
+import { money, STATUS_META, timeAgo } from '../settings.jsx';
 
+const LIVE_REFRESH_MS = 15000;
+
+/**
+ * My Orders — the device's own orders, loaded automatically.
+ *
+ * The server identifies the customer with the device session cookie set when
+ * the order was placed, so no order number or phone number is required and a
+ * customer can never see another customer's orders.
+ */
 export default function Orders() {
-  const navigate = useNavigate();
-  const { push } = useToast();
-  const [orderNumber, setOrderNumber] = useState('');
-  const [phone, setPhone] = useState('');
+  const [orders, setOrders] = useState(null);
   const [error, setError] = useState('');
 
-  const submit = (event) => {
-    event.preventDefault();
-    const number = orderNumber.trim().toUpperCase();
-    if (!number) {
-      setError('Enter your order number, e.g. MF-1042.');
-      return;
-    }
-    if (phone.replace(/\D/g, '').length < 8) {
-      setError('Enter the phone number used for the order.');
-      return;
-    }
-    const clean = phone.trim();
+  const load = useCallback(async (quiet = false) => {
     try {
-      window.localStorage.setItem(`myfood.order.${number}`, JSON.stringify({ phone: clean }));
-    } catch {
-      /* ignore */
+      const data = await api.get('/api/my/orders');
+      setOrders(data.orders || []);
+      setError('');
+    } catch (err) {
+      if (!quiet) setError(err.message || 'Could not load your orders.');
     }
-    setError('');
-    push('Looking up your order…', 'info');
-    navigate(`/order/${encodeURIComponent(number)}?phone=${encodeURIComponent(clean)}`);
-  };
+  }, []);
+
+  useEffect(() => {
+    load(false);
+    const timer = window.setInterval(() => load(true), LIVE_REFRESH_MS);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') load(true);
+    };
+    window.addEventListener('focus', onVisible);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onVisible);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [load]);
 
   return (
     <div className="app">
       <div className="page">
         <div className="section-head" style={{ marginTop: 4 }}>
           <h1 style={{ fontSize: '1.25rem' }}>My orders</h1>
-        </div>
-        <div className="card">
-          <p className="small">Track an order by entering the order number and the phone number you ordered with.</p>
-          <form onSubmit={submit} style={{ marginTop: 14 }}>
-            <div className="field">
-              <label htmlFor="lookup-number">Order number</label>
-              <input
-                id="lookup-number"
-                value={orderNumber}
-                onChange={(event) => setOrderNumber(event.target.value)}
-                placeholder="MF-1042"
-                autoCapitalize="characters"
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="lookup-phone">Phone number</label>
-              <input
-                id="lookup-phone"
-                value={phone}
-                onChange={(event) => setPhone(event.target.value)}
-                placeholder="9123 4567"
-                inputMode="tel"
-                autoComplete="tel"
-              />
-            </div>
-            {error ? (
-              <div className="notice danger" style={{ marginBottom: 12 }}>
-                <Icon name="alert" size={15} />
-                <span>{error}</span>
-              </div>
-            ) : null}
-            <button type="submit" className="btn btn-primary btn-block">Track order</button>
-          </form>
+          <button type="button" className="link-btn" onClick={() => load(false)}>
+            <Icon name="refresh" size={14} /> Refresh
+          </button>
         </div>
 
-        <div className="empty" style={{ marginTop: 8 }}>
-          <Icon name="receipt" size={30} strokeWidth={1.4} />
-          <h3>No account needed</h3>
-          <p className="small">Order as a guest. Keep your order number to check the status any time.</p>
-          <Link to="/" className="btn btn-ghost" style={{ marginTop: 14 }}>Browse restaurants</Link>
+        {error ? (
+          <div className="notice danger">
+            <Icon name="alert" size={15} />
+            <span>{error}</span>
+          </div>
+        ) : null}
+
+        {orders === null ? (
+          <div className="stack" style={{ marginTop: 12 }}>
+            <div className="skeleton" style={{ height: 86, borderRadius: 16 }} />
+            <div className="skeleton" style={{ height: 86, borderRadius: 16 }} />
+          </div>
+        ) : orders.length === 0 ? (
+          <div className="empty">
+            <Icon name="receipt" size={32} strokeWidth={1.4} />
+            <h3>No orders yet</h3>
+            <p className="small">
+              Orders you place on this phone appear here automatically, with live status updates.
+            </p>
+            <Link to="/" className="btn btn-primary" style={{ marginTop: 14 }}>
+              Browse restaurants
+            </Link>
+          </div>
+        ) : (
+          <div className="stack" style={{ marginTop: 12 }}>
+            {orders.map((order) => (
+              <Link key={order.id} to={`/order/${encodeURIComponent(order.order_number)}`} className="order-link">
+                <article className="card order-summary">
+                  <div className="row-between">
+                    <strong className="mono-num">{order.order_number}</strong>
+                    <span className={`status-badge ${order.status}`}>
+                      {STATUS_META[order.status]?.label || order.status}
+                    </span>
+                  </div>
+                  <div className="small" style={{ marginTop: 6 }}>
+                    {(order.items || [])
+                      .map((item) => `${item.name} x${item.quantity}`)
+                      .join(', ')
+                      .slice(0, 90)}
+                    {(order.items || []).map((item) => `${item.name} x${item.quantity}`).join(', ').length > 90
+                      ? '…'
+                      : ''}
+                  </div>
+                  <div className="row-between" style={{ marginTop: 8 }}>
+                    <span className="small muted">
+                      {order.restaurant_name} · {timeAgo(order.created_at)}
+                    </span>
+                    <strong className="mono-num">{money(order.total)} OMR</strong>
+                  </div>
+                </article>
+              </Link>
+            ))}
+            <p className="tiny muted" style={{ textAlign: 'center' }}>
+              Statuses update automatically. Tap an order for the full timeline.
+            </p>
+          </div>
+        )}
+
+        <div className="card" style={{ marginTop: 16 }}>
+          <p className="tiny muted">
+            Ordered from another phone? Open the order link you saved — you can confirm it with the phone
+            number used for that order.
+          </p>
         </div>
       </div>
       <BottomNav />
