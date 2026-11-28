@@ -21,7 +21,7 @@ export default function Orders() {
   const [filter, setFilter] = useState(() => params.get('status') || 'ALL');
   const [query, setQuery] = useState(() => params.get('q') || '');
   const [orders, setOrders] = useState(null);
-  const [openId, setOpenId] = useState(null);
+  const [openId, setOpenId] = useState(() => Number(params.get('open')) || null);
   const [notes, setNotes] = useState({});
   const [busyId, setBusyId] = useState(null);
 
@@ -74,6 +74,17 @@ export default function Orders() {
       push(error.message || 'Could not update the order.', 'error');
     } finally {
       setBusyId(null);
+    }
+  };
+
+  /* Opening an order is the acknowledgement: the alarm stops for good. */
+  const acknowledge = async (order) => {
+    if (order.acknowledged) return;
+    try {
+      await api.post(`/api/admin/orders/${order.id}/acknowledge`, {});
+      setOrders((prev) => (prev || []).map((row) => (row.id === order.id ? { ...row, acknowledged: true } : row)));
+    } catch {
+      /* the banner keeps alerting; reopening the order retries */
     }
   };
 
@@ -146,12 +157,22 @@ export default function Orders() {
                 <button
                   type="button"
                   className="order-head"
-                  onClick={() => setOpenId(open ? null : order.id)}
+                  onClick={() => {
+                    if (open) {
+                      setOpenId(null);
+                      return;
+                    }
+                    setOpenId(order.id);
+                    acknowledge(order);
+                  }}
                   aria-expanded={open}
                 >
                   <div className="grow">
                     <div className="row-between">
-                      <strong className="mono-num">{order.order_number}</strong>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <strong className="mono-num">{order.order_number}</strong>
+                        {order.status === 'NEW' && !order.acknowledged ? <span className="new-pill">New</span> : null}
+                      </span>
                       <StatusBadge status={order.status} label={order.status_label} />
                     </div>
                     <div className="small muted">
@@ -177,11 +198,15 @@ export default function Orders() {
                       </a>
                       <a
                         className="btn btn-sm btn-ghost"
-                        href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(order.delivery_address)}`}
+                        href={
+                          order.delivery_latitude != null && order.delivery_longitude != null
+                            ? `https://www.google.com/maps/search/?api=1&query=${order.delivery_latitude},${order.delivery_longitude}`
+                            : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(order.delivery_address)}`
+                        }
                         target="_blank"
                         rel="noreferrer"
                       >
-                        <Icon name="location" size={14} /> Map
+                        <Icon name="location" size={14} /> {order.delivery_latitude != null ? 'Map pin' : 'Map'}
                       </a>
                     </div>
 
@@ -198,6 +223,14 @@ export default function Orders() {
                         <span>Address</span>
                         <strong>{order.delivery_address}</strong>
                       </div>
+                      {order.delivery_latitude != null && order.delivery_longitude != null ? (
+                        <div>
+                          <span>GPS pin</span>
+                          <strong className="mono-num">
+                            {Number(order.delivery_latitude).toFixed(5)}, {Number(order.delivery_longitude).toFixed(5)}
+                          </strong>
+                        </div>
+                      ) : null}
                       <div>
                         <span>Placed</span>
                         <strong>{formatDateTime(order.created_at)}</strong>

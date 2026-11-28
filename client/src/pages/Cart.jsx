@@ -4,18 +4,21 @@ import Icon from '../components/Icon.jsx';
 import { api } from '../api.js';
 import { useSettings, money } from '../settings.jsx';
 import { useCart } from '../cart.jsx';
+import MapPicker from '../components/MapPicker.jsx';
 import BottomNav from '../components/BottomNav.jsx';
 import { useToast } from '../components/ui.jsx';
 
 const CUSTOMER_KEY = 'myfood.customer.v1';
 
+const EMPTY_CUSTOMER = { name: '', phone: '', address: '', notes: '', latitude: null, longitude: null };
+
 function loadCustomer() {
   try {
     const raw = window.localStorage.getItem(CUSTOMER_KEY);
-    if (!raw) return { name: '', phone: '', address: '', notes: '' };
-    return { name: '', phone: '', address: '', notes: '', ...JSON.parse(raw) };
+    if (!raw) return { ...EMPTY_CUSTOMER };
+    return { ...EMPTY_CUSTOMER, ...JSON.parse(raw) };
   } catch {
-    return { name: '', phone: '', address: '', notes: '' };
+    return { ...EMPTY_CUSTOMER };
   }
 }
 
@@ -29,6 +32,9 @@ export default function Cart() {
   const [errors, setErrors] = useState({});
   const [placing, setPlacing] = useState(false);
   const [serverError, setServerError] = useState('');
+  const [picking, setPicking] = useState(false);
+  const [geoBusy, setGeoBusy] = useState(false);
+  const [geoError, setGeoError] = useState('');
 
   useEffect(() => {
     try {
@@ -47,6 +53,60 @@ export default function Cart() {
   const update = (field) => (event) => {
     setCustomer((prev) => ({ ...prev, [field]: event.target.value }));
     setErrors((prev) => ({ ...prev, [field]: undefined }));
+  };
+
+  const applyLocation = async (next, { fillAddress = false } = {}) => {
+    setCustomer((prev) => ({ ...prev, latitude: next.latitude, longitude: next.longitude }));
+    if (fillAddress) {
+      try {
+        const data = await api.get(`/api/geo/reverse?lat=${next.latitude}&lon=${next.longitude}`);
+        const label = String(data?.address || '').trim();
+        if (label) {
+          setCustomer((prev) => ({ ...prev, address: label }));
+          setErrors((prev) => ({ ...prev, address: undefined }));
+        }
+      } catch {
+        /* the coordinates are still saved even when geocoding is unavailable */
+      }
+    }
+  };
+
+  const useCurrentLocation = () => {
+    setGeoError('');
+    if (!('geolocation' in navigator)) {
+      setGeoError('This browser cannot read your GPS location. Choose the spot on the map instead.');
+      setPicking(true);
+      return;
+    }
+    setGeoBusy(true);
+    navigator.geolocation.getCurrentPosition(
+      async (position) => {
+        const next = {
+          latitude: Number(position.coords.latitude.toFixed(6)),
+          longitude: Number(position.coords.longitude.toFixed(6)),
+        };
+        setPicking(true);
+        await applyLocation(next, { fillAddress: true });
+        setGeoBusy(false);
+        push('Location added to your order', 'success');
+      },
+      (error) => {
+        setGeoBusy(false);
+        setPicking(true);
+        setGeoError(
+          error && error.code === 1
+            ? 'Location permission was denied. Allow it in your browser settings, or pick the spot on the map.'
+            : 'Could not read your GPS location. Pick the spot on the map instead.',
+        );
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 },
+    );
+  };
+
+  const clearLocation = () => {
+    setCustomer((prev) => ({ ...prev, latitude: null, longitude: null }));
+    setPicking(false);
+    setGeoError('');
   };
 
   const validate = () => {
@@ -71,6 +131,8 @@ export default function Cart() {
         customer_name: customer.name.trim(),
         customer_phone: customer.phone.trim(),
         delivery_address: customer.address.trim(),
+        delivery_latitude: customer.latitude,
+        delivery_longitude: customer.longitude,
         notes: customer.notes.trim(),
       });
       const order = data.order;
@@ -233,6 +295,68 @@ export default function Cart() {
                 placeholder="e.g. extra napkins, no onion"
               />
             </div>
+          </div>
+        </section>
+
+        <section className="section">
+          <div className="section-head">
+            <h2>Delivery location</h2>
+            {customer.latitude != null ? (
+              <button type="button" className="link-btn" onClick={clearLocation}>
+                Clear
+              </button>
+            ) : null}
+          </div>
+          <div className="card">
+            <p className="tiny muted" style={{ marginBottom: 10 }}>
+              Add a map pin so the rider finds you faster. Your written address above is still sent with the order.
+            </p>
+            <div className="loc-actions">
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                onClick={useCurrentLocation}
+                disabled={geoBusy}
+              >
+                <Icon name="crosshair" size={15} />
+                {geoBusy ? 'Locating…' : 'Use My Current Location'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-outline"
+                onClick={() => setPicking((value) => !value)}
+              >
+                <Icon name="location" size={15} />
+                {picking ? 'Hide map' : 'Choose Location Manually'}
+              </button>
+            </div>
+            {customer.latitude != null && customer.longitude != null ? (
+              <div className="loc-chip">
+                <Icon name="check" size={14} />
+                <span>
+                  {Number(customer.latitude).toFixed(5)}, {Number(customer.longitude).toFixed(5)}
+                </span>
+                <button type="button" className="link-btn" onClick={() => setPicking(true)}>
+                  Change
+                </button>
+              </div>
+            ) : null}
+            {geoError ? (
+              <div className="notice warn" style={{ marginTop: 10 }}>
+                <Icon name="alert" size={15} />
+                <span>{geoError}</span>
+              </div>
+            ) : null}
+            {picking ? (
+              <MapPicker
+                value={
+                  customer.latitude != null && customer.longitude != null
+                    ? { latitude: customer.latitude, longitude: customer.longitude }
+                    : null
+                }
+                onChange={(next) => applyLocation(next, { fillAddress: !customer.address.trim() })}
+              />
+            ) : null}
           </div>
         </section>
 

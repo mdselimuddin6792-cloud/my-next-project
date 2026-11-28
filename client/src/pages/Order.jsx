@@ -4,6 +4,7 @@ import Icon from '../components/Icon.jsx';
 import { api } from '../api.js';
 import { useSettings, money, STATUS_META, STATUS_SEQUENCE, formatTime, timeAgo } from '../settings.jsx';
 import BottomNav from '../components/BottomNav.jsx';
+import MapPicker from '../components/MapPicker.jsx';
 
 const storedPhone = (orderNumber) => {
   try {
@@ -29,7 +30,7 @@ export default function Order() {
   const initialOrder = location.state?.order || null;
   const [order, setOrder] = useState(initialOrder);
   const [phone, setPhone] = useState(() => searchParams.get('phone') || storedPhone(orderNumber));
-  const [needsPhone, setNeedsPhone] = useState(!initialOrder && !(searchParams.get('phone') || storedPhone(orderNumber)));
+  const [needsPhone, setNeedsPhone] = useState(false);
   const [phoneInput, setPhoneInput] = useState(phone);
   const [loading, setLoading] = useState(!initialOrder);
   const [error, setError] = useState('');
@@ -37,15 +38,23 @@ export default function Order() {
 
   const fetchOrder = useCallback(
     async (value, quiet = false) => {
-      if (!value) return;
       if (!quiet) setRefreshing(true);
       try {
-        const data = await api.get(`/api/orders/${encodeURIComponent(orderNumber)}?phone=${encodeURIComponent(value)}`);
+        // The device session created at checkout identifies the customer, so no
+        // phone number is needed. Orders placed before that change fall back to
+        // the phone check.
+        let data;
+        try {
+          data = await api.get(`/api/my/orders/${encodeURIComponent(orderNumber)}`);
+        } catch (err) {
+          if (err.status !== 404 || !value) throw err;
+          data = await api.get(`/api/orders/${encodeURIComponent(orderNumber)}?phone=${encodeURIComponent(value)}`);
+        }
         setOrder(data.order);
         setError('');
       } catch (err) {
         if (err.status === 404) {
-          setError('We could not find that order with this phone number.');
+          setError('We could not find that order on this device. Enter the phone number used for the order.');
           setNeedsPhone(true);
         } else {
           setError(err.message || 'Could not load the order.');
@@ -59,15 +68,15 @@ export default function Order() {
   );
 
   useEffect(() => {
-    if (orderNumber && phone) fetchOrder(phone);
+    if (orderNumber) fetchOrder(phone);
     else setLoading(false);
   }, [orderNumber, phone, fetchOrder]);
 
   useEffect(() => {
-    if (!phone) return undefined;
+    if (!orderNumber) return undefined;
     const timer = window.setInterval(() => fetchOrder(phone, true), 15000);
     return () => window.clearInterval(timer);
-  }, [phone, fetchOrder]);
+  }, [orderNumber, phone, fetchOrder]);
 
   const submitPhone = (event) => {
     event.preventDefault();
@@ -275,6 +284,25 @@ export default function Order() {
             <div><span className="tiny muted">Name</span><div>{order.customer_name}</div></div>
             <div><span className="tiny muted">Phone</span><div>{order.customer_phone}</div></div>
             <div><span className="tiny muted">Address</span><div>{order.delivery_address}</div></div>
+            {order.delivery_latitude != null && order.delivery_longitude != null ? (
+              <div>
+                <span className="tiny muted">Map location</span>
+                <MapPicker
+                  readOnly
+                  height={190}
+                  value={{ latitude: order.delivery_latitude, longitude: order.delivery_longitude }}
+                />
+                <a
+                  className="link-btn"
+                  style={{ marginTop: 6 }}
+                  href={`https://www.google.com/maps/search/?api=1&query=${order.delivery_latitude},${order.delivery_longitude}`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  <Icon name="location" size={13} /> Open in Maps
+                </a>
+              </div>
+            ) : null}
             {order.notes ? <div><span className="tiny muted">Notes</span><div>{order.notes}</div></div> : null}
           </div>
         </section>
