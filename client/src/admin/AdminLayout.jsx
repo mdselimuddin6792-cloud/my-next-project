@@ -5,7 +5,8 @@ import { api } from '../api.js';
 import { money, timeAgo, useSettings } from '../settings.jsx';
 import { useToast } from '../components/ui.jsx';
 import { useAdminAuth } from './auth.jsx';
-import { startAlarm, stopAlarm, unlockAudio } from './orderAlarm.js';
+import { resetAlarmWindow, startAlarm, stopAlarm, unlockAudio } from './orderAlarm.js';
+import { registerServiceWorker } from '../push.js';
 
 const tabs = [
   { to: '/admin', label: 'Dashboard', end: true },
@@ -53,6 +54,15 @@ export default function AdminLayout() {
   const soundRef = useRef(soundOn);
   soundRef.current = soundOn;
 
+  // Admin-chosen alarm pattern, volume and maximum ring duration.
+  const alarmOptions = {
+    sound: settings.alarm_sound || 'alarm',
+    volume: settings.alarm_volume ?? 0.85,
+    maxSeconds: settings.alarm_max_seconds ?? 300,
+  };
+  const alarmOptionsRef = useRef(alarmOptions);
+  alarmOptionsRef.current = alarmOptions;
+
   const loadPending = useCallback(async () => {
     try {
       const data = await api.get('/api/admin/orders?status=NEW&unacknowledged=1');
@@ -65,6 +75,17 @@ export default function AdminLayout() {
   useEffect(() => {
     loadPending();
   }, [loadPending]);
+
+  // Register the alert worker on every admin visit so background notifications
+  // keep working even if the admin never opens the settings page.
+  useEffect(() => {
+    registerServiceWorker();
+    const onMessage = (event) => {
+      if (event.data?.type === 'myfood:open-order' && event.data.url) navigate(event.data.url);
+    };
+    navigator.serviceWorker?.addEventListener?.('message', onMessage);
+    return () => navigator.serviceWorker?.removeEventListener?.('message', onMessage);
+  }, [navigate]);
 
   // Real-time feed: the admin panel hears about a new order the moment it is
   // saved, without polling or refreshing.
@@ -81,6 +102,9 @@ export default function AdminLayout() {
       source.addEventListener('order.created', (event) => {
         const order = parseEvent(event.data)?.order;
         if (!order || order.acknowledged) return;
+        // A brand-new order always gets a fresh alarm window, even if the
+        // previous order rang until the maximum duration.
+        resetAlarmWindow();
         setPending((prev) => (prev.some((row) => row.id === order.id) ? prev : [order, ...prev]));
         push(`New order ${order.order_number} · ${money(order.total)} OMR`, 'info');
       });
@@ -119,14 +143,14 @@ export default function AdminLayout() {
       stopAlarm();
       return;
     }
-    setAudioBlocked(!startAlarm());
-  }, [pending.length, soundOn]);
+    setAudioBlocked(!startAlarm(alarmOptionsRef.current));
+  }, [pending.length, soundOn, alarmOptions.sound, alarmOptions.volume, alarmOptions.maxSeconds]);
 
   // Browsers need one gesture before audio may play; the admin signs in with one.
   useEffect(() => {
     const unlock = () => {
       unlockAudio();
-      if (pendingRef.current.length && soundRef.current) setAudioBlocked(!startAlarm());
+      if (pendingRef.current.length && soundRef.current) setAudioBlocked(!startAlarm(alarmOptionsRef.current));
     };
     window.addEventListener('pointerdown', unlock, { once: true });
     window.addEventListener('keydown', unlock, { once: true });
@@ -151,7 +175,7 @@ export default function AdminLayout() {
       return;
     }
     unlockAudio();
-    if (pendingRef.current.length) setAudioBlocked(!startAlarm());
+    if (pendingRef.current.length) setAudioBlocked(!startAlarm(alarmOptionsRef.current));
   };
 
   const signOut = async () => {
@@ -242,7 +266,7 @@ export default function AdminLayout() {
             className="link-btn"
             onClick={() => {
               unlockAudio();
-              setAudioBlocked(!startAlarm());
+              setAudioBlocked(!startAlarm(alarmOptionsRef.current));
             }}
           >
             Enable sound
