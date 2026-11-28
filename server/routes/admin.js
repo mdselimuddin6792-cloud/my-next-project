@@ -15,6 +15,7 @@ import {
   verifyPassword,
 } from '../auth.js';
 import { foodOut, orderOut, restaurantOut, settingsOut } from '../serialize.js';
+import { broadcast, openEventStream } from '../events.js';
 import { CATEGORY_ICONS, ORDER_STATUSES, STATUS_FLOW } from '../constants.js';
 
 const router = Router();
@@ -421,6 +422,11 @@ function ordersWithItems(rows) {
   });
 }
 
+/* Live stream: new orders and status changes reach open admin panels. */
+router.get('/events', (req, res) => {
+  openEventStream(req, res);
+});
+
 router.get('/orders', (req, res) => {
   const params = [];
   let where = 'WHERE 1 = 1';
@@ -434,6 +440,7 @@ router.get('/orders', (req, res) => {
     where += ' AND (order_number LIKE ? OR customer_name LIKE ? OR customer_phone LIKE ?)';
     params.push(`%${q}%`, `%${q}%`, `%${q}%`);
   }
+  if (str(req.query.unacknowledged) === '1') where += ' AND acknowledged_at IS NULL';
   const limit = Math.min(Math.max(Number(req.query.limit) || 100, 1), 200);
   const rows = all(`SELECT * FROM orders ${where} ORDER BY id DESC LIMIT ${limit}`, params);
   res.json({ orders: ordersWithItems(rows) });
@@ -444,6 +451,18 @@ router.get('/orders/:id', (req, res) => {
   const row = get('SELECT * FROM orders WHERE id = ?', [id]);
   if (!row) return res.status(404).json({ error: 'Order not found.' });
   res.json({ order: ordersWithItems([row])[0] });
+});
+
+/* The admin saw the order: stop the alarm for it, permanently. */
+router.post('/orders/:id/acknowledge', sameOriginOnly, (req, res) => {
+  const id = Number(req.params.id);
+  const order = get('SELECT * FROM orders WHERE id = ?', [id]);
+  if (!order) return res.status(404).json({ error: 'Order not found.' });
+  if (!order.acknowledged_at) {
+    run('UPDATE orders SET acknowledged_at = ? WHERE id = ?', [now(), id]);
+    broadcast('order.acknowledged', { id, order_number: order.order_number });
+  }
+  res.json({ order: ordersWithItems([get('SELECT * FROM orders WHERE id = ?', [id])])[0] });
 });
 
 router.patch('/orders/:id', sameOriginOnly, (req, res) => {
@@ -469,7 +488,13 @@ router.patch('/orders/:id', sameOriginOnly, (req, res) => {
 
   tx(() => {
     if (status && status !== order.status) {
-      run('UPDATE orders SET status = ?, updated_at = ? WHERE id = ?', [status, now(), id]);
+      // Moving an order forward means the admin has seen it.
+      run('UPDATE orders SET status = ?, acknowledged_at = COALESCE(acknowledged_at, ?), updated_at = ? WHERE id = ?', [
+        status,
+        now(),
+        now(),
+        id,
+      ]);
       run('INSERT INTO order_events (order_id, status, note, created_at) VALUES (?, ?, ?, ?)', [
         id,
         status,
@@ -482,7 +507,9 @@ router.patch('/orders/:id', sameOriginOnly, (req, res) => {
     }
   });
 
-  res.json({ order: ordersWithItems([get('SELECT * FROM orders WHERE id = ?', [id])])[0] });
+  const updated = ordersWithItems([get('SELECT * FROM orders WHERE id = ?', [id])])[0];
+  broadcast('order.updated', { order: updated });
+  res.json({ order: updated });
 });
 
 /* ------------------------------------------------------------------ */

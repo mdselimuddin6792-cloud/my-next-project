@@ -1,13 +1,83 @@
 import { Router } from 'express';
 import crypto from 'node:crypto';
 import { all, get, run, tx } from '../db.js';
-import { rateLimit, sameOriginOnly } from '../auth.js';
+import { isSecureRequest, parseCookies, rateLimit, sameOriginOnly } from '../auth.js';
 import { foodOut, orderOut, restaurantOut, settingsOut, omr } from '../serialize.js';
+import { broadcast } from '../events.js';
 
 const router = Router();
 const now = () => new Date().toISOString();
 const digits = (value) => String(value ?? '').replace(/\D/g, '');
 const settingsRow = () => get('SELECT * FROM business_settings WHERE id = 1');
+
+/* ------------------------------------------------------------------ */
+/* Guest device session                                               */
+/* Customers order as guests, so "My Orders" identifies them with an  */
+/* HttpOnly device cookie instead of asking for an order number.      */
+/* Only a SHA-256 hash of the token is stored with the order.         */
+/* ------------------------------------------------------------------ */
+
+const CUSTOMER_COOKIE = 'mf_customer';
+const CUSTOMER_TOKEN_PATTERN = /^[a-f0-9]{64}$/;
+const CUSTOMER_COOKIE_MAX_AGE = 60 * 60 * 24 * 365;
+
+const tokenHash = (token) => crypto.createHash('sha256').update(token).digest('hex');
+
+function customerToken(req) {
+  const value = parseCookies(req.headers.cookie || '')[CUSTOMER_COOKIE];
+  return CUSTOMER_TOKEN_PATTERN.test(String(value || '')) ? String(value) : null;
+}
+
+function ensureCustomerToken(req, res) {
+  const existing = customerToken(req);
+  if (existing) return existing;
+  const token = crypto.randomBytes(32).toString('hex');
+  const parts = [
+    `${CUSTOMER_COOKIE}=${token}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${CUSTOMER_COOKIE_MAX_AGE}`,
+  ];
+  if (isSecureRequest(req)) parts.push('Secure');
+  res.append('Set-Cookie', parts.join('; '));
+  return token;
+}
+
+/** Returns null when unset, NaN when invalid, otherwise a rounded number. */
+function parseCoord(value, limit) {
+  if (value === null || value === undefined || value === '') return null;
+  const number = Number(value);
+  if (!Number.isFinite(number) || Math.abs(number) > limit) return NaN;
+  return Number(number.toFixed(6));
+}
+
+function orderDetail(row) {
+  const items = all('SELECT * FROM order_items WHERE order_id = ? ORDER BY id', [row.id]);
+  const events = all('SELECT * FROM order_events WHERE order_id = ? ORDER BY id', [row.id]);
+  return orderOut(row, items, events);
+}
+
+function formatAddress(payload) {
+  const address = payload?.address || {};
+  const parts = [
+    [address.house_number, address.road].filter(Boolean).join(' '),
+    address.neighbourhood || address.suburb || address.quarter,
+    address.city || address.town || address.village || address.municipality || address.state_district,
+    address.state,
+    address.country,
+  ]
+    .map((part) => String(part || '').trim())
+    .filter(Boolean);
+  const unique = [...new Set(parts)];
+  if (unique.length) return unique.slice(0, 4).join(', ');
+  return String(payload?.display_name || '')
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .slice(0, 4)
+    .join(', ');
+}
 
 router.get('/health', (req, res) => {
   res.json({ ok: true, currency: 'OMR', time: now() });
@@ -169,6 +239,15 @@ router.post('/orders', rateLimit({ key: 'create-order', limit: 30, windowMs: 10 
   const deliveryAddress = String(body.delivery_address || '').trim();
   const notes = String(body.notes || '').trim();
 
+  const latitude = parseCoord(body.delivery_latitude, 90);
+  const longitude = parseCoord(body.delivery_longitude, 180);
+  if (Number.isNaN(latitude) || Number.isNaN(longitude)) {
+    return res.status(400).json({ error: 'The selected delivery location is not valid.' });
+  }
+  if ((latitude === null) !== (longitude === null)) {
+    return res.status(400).json({ error: 'A map location needs both latitude and longitude.' });
+  }
+
   if (customerName.length < 2 || customerName.length > 80) {
     return res.status(400).json({ error: 'Please enter your name (2-80 characters).' });
   }
@@ -218,6 +297,7 @@ router.post('/orders', rateLimit({ key: 'create-order', limit: 30, windowMs: 10 
 
   const deliveryFee = Number(settings.delivery_fee_baisa || 0);
   const totalBaisa = subtotalBaisa + deliveryFee;
+  const deviceToken = ensureCustomerToken(req, res);
 
   const order = tx(() => {
     const existing = get('SELECT * FROM customers WHERE phone = ?', [phoneDigits]);
@@ -251,8 +331,9 @@ router.post('/orders', rateLimit({ key: 'create-order', limit: 30, windowMs: 10 
     const orderId = run(
       `INSERT INTO orders
         (order_number, customer_id, restaurant_id, restaurant_name, status, customer_name, customer_phone,
-         delivery_address, notes, admin_notes, subtotal_baisa, delivery_fee_baisa, total_baisa, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 'NEW', ?, ?, ?, ?, '', ?, ?, ?, ?, ?)`,
+         delivery_address, delivery_latitude, delivery_longitude, customer_token,
+         notes, admin_notes, subtotal_baisa, delivery_fee_baisa, total_baisa, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'NEW', ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?)`,
       [
         orderNumber,
         customerId,
@@ -261,6 +342,9 @@ router.post('/orders', rateLimit({ key: 'create-order', limit: 30, windowMs: 10 
         customerName,
         phoneDigits,
         deliveryAddress,
+        latitude,
+        longitude,
+        tokenHash(deviceToken),
         notes,
         subtotalBaisa,
         deliveryFee,
@@ -287,9 +371,10 @@ router.post('/orders', rateLimit({ key: 'create-order', limit: 30, windowMs: 10 
     return get('SELECT * FROM orders WHERE id = ?', [orderId]);
   });
 
-  const items = all('SELECT * FROM order_items WHERE order_id = ? ORDER BY id', [order.id]);
-  const events = all('SELECT * FROM order_events WHERE order_id = ? ORDER BY id', [order.id]);
-  res.status(201).json({ order: orderOut(order, items, events) });
+  const payload = orderDetail(order);
+  // Push the new order to every open admin panel (repeating alarm + banner).
+  broadcast('order.created', { order: payload });
+  res.status(201).json({ order: payload });
 });
 
 router.get('/orders/:orderNumber', (req, res) => {
@@ -301,9 +386,74 @@ router.get('/orders/:orderNumber', (req, res) => {
   const stored = digits(order.customer_phone);
   const matches = stored === phoneDigits || (phoneDigits.length >= 7 && stored.endsWith(phoneDigits));
   if (!matches) return res.status(404).json({ error: 'Order not found.' });
-  const items = all('SELECT * FROM order_items WHERE order_id = ? ORDER BY id', [order.id]);
-  const events = all('SELECT * FROM order_events WHERE order_id = ? ORDER BY id', [order.id]);
-  res.json({ order: orderOut(order, items, events) });
+  if (!order.customer_token) {
+    // Legacy order: remember the device that proved ownership so it shows up
+    // in "My Orders" without asking for the number again.
+    run('UPDATE orders SET customer_token = ? WHERE id = ?', [tokenHash(ensureCustomerToken(req, res)), order.id]);
+  }
+  res.json({ order: orderDetail(get('SELECT * FROM orders WHERE id = ?', [order.id])) });
+});
+
+/* My Orders: identified by the device session cookie, never by an order number. */
+router.get('/my/orders', (req, res) => {
+  const token = customerToken(req);
+  if (!token) return res.json({ orders: [] });
+  const rows = all('SELECT * FROM orders WHERE customer_token = ? ORDER BY id DESC LIMIT 50', [tokenHash(token)]);
+  res.json({ orders: rows.map(orderDetail) });
+});
+
+router.get('/my/orders/:orderNumber', (req, res) => {
+  const token = customerToken(req);
+  if (!token) return res.status(404).json({ error: 'Order not found.' });
+  const orderNumber = String(req.params.orderNumber || '').trim().toUpperCase();
+  const order = get('SELECT * FROM orders WHERE UPPER(order_number) = ? AND customer_token = ?', [
+    orderNumber,
+    tokenHash(token),
+  ]);
+  if (!order) return res.status(404).json({ error: 'Order not found.' });
+  res.json({ order: orderDetail(order) });
+});
+
+/* Reverse geocoding proxy (OpenStreetMap Nominatim, no API key required). */
+const geocodeCache = new Map();
+
+router.get('/geo/reverse', rateLimit({ key: 'geo-reverse', limit: 90, windowMs: 10 * 60 * 1000 }), async (req, res) => {
+  const latitude = parseCoord(req.query.lat, 90);
+  const longitude = parseCoord(req.query.lon, 180);
+  if (latitude === null || longitude === null || Number.isNaN(latitude) || Number.isNaN(longitude)) {
+    return res.status(400).json({ error: 'Latitude and longitude are required.' });
+  }
+
+  const key = `${latitude.toFixed(5)},${longitude.toFixed(5)}`;
+  const cached = geocodeCache.get(key);
+  if (cached) return res.json({ address: cached, source: 'openstreetmap', cached: true });
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4500);
+  try {
+    const url = new URL('https://nominatim.openstreetmap.org/reverse');
+    url.searchParams.set('format', 'jsonv2');
+    url.searchParams.set('lat', String(latitude));
+    url.searchParams.set('lon', String(longitude));
+    url.searchParams.set('zoom', '18');
+    url.searchParams.set('addressdetails', '1');
+    const response = await fetch(url, {
+      headers: { 'User-Agent': 'MYFOOD/1.0 (food delivery checkout)', Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    if (!response.ok) throw new Error(`geocoder responded ${response.status}`);
+    const payload = await response.json();
+    const address = formatAddress(payload);
+    if (!address) throw new Error('no address returned');
+    geocodeCache.set(key, address);
+    if (geocodeCache.size > 400) geocodeCache.delete(geocodeCache.keys().next().value);
+    return res.json({ address, source: 'openstreetmap' });
+  } catch {
+    // The customer can always type the address themselves.
+    return res.json({ address: '', source: 'unavailable', fallback: true });
+  } finally {
+    clearTimeout(timer);
+  }
 });
 
 router.get('/uploads/:id', (req, res) => {
