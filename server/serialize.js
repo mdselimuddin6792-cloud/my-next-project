@@ -96,6 +96,12 @@ export function orderOut(row, items = [], events = []) {
     restaurant_id: row.restaurant_id,
     restaurant_name: row.restaurant_name,
     delivery_address: row.delivery_address,
+    delivery_latitude:
+      row.delivery_latitude === null || row.delivery_latitude === undefined ? null : Number(row.delivery_latitude),
+    delivery_longitude:
+      row.delivery_longitude === null || row.delivery_longitude === undefined ? null : Number(row.delivery_longitude),
+    acknowledged: !!row.acknowledged_at,
+    acknowledged_at: row.acknowledged_at || null,
     notes: row.notes || '',
     admin_notes: row.admin_notes || '',
     subtotal: omr(row.subtotal_baisa),

@@ -117,6 +117,10 @@ CREATE TABLE IF NOT EXISTS orders (
   customer_name TEXT NOT NULL,
   customer_phone TEXT NOT NULL,
   delivery_address TEXT NOT NULL,
+  delivery_latitude REAL,
+  delivery_longitude REAL,
+  customer_token TEXT,
+  acknowledged_at TEXT,
   notes TEXT,
   admin_notes TEXT,
   subtotal_baisa INTEGER NOT NULL,
@@ -170,7 +174,27 @@ export async function initDb(options = {}) {
   }
   db.run('PRAGMA foreign_keys = ON');
   db.run(SCHEMA);
+  migrate();
   persist();
+}
+
+/**
+ * Adds columns introduced after the first release so existing databases keep
+ * working (map location + device session + admin acknowledgement).
+ */
+function migrate() {
+  const existing = new Set(all('PRAGMA table_info(orders)').map((row) => row.name));
+  const additions = [
+    ['delivery_latitude', 'REAL'],
+    ['delivery_longitude', 'REAL'],
+    ['customer_token', 'TEXT'],
+    ['acknowledged_at', 'TEXT'],
+  ];
+  for (const [name, type] of additions) {
+    if (!existing.has(name)) db.run(`ALTER TABLE orders ADD COLUMN ${name} ${type}`);
+  }
+  db.run('CREATE INDEX IF NOT EXISTS idx_orders_customer_token ON orders(customer_token)');
+  db.run('CREATE INDEX IF NOT EXISTS idx_orders_acknowledged ON orders(acknowledged_at)');
 }
 
 export function isReady() {

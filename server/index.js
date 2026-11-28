@@ -36,7 +36,9 @@ export async function createApp({ seed = true } = {}) {
     res.set('X-Frame-Options', 'SAMEORIGIN');
     res.set('Referrer-Policy', 'same-origin');
     res.set('Content-Security-Policy', CSP);
-    res.set('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
+    // Geolocation is allowed for this origin only: checkout needs the customer's
+    // GPS position when they tap "Use My Current Location".
+    res.set('Permissions-Policy', 'geolocation=(self), microphone=(), camera=()');
     next();
   });
 
