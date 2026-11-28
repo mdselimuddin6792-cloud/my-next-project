@@ -24,6 +24,10 @@ export const CATEGORY_ICONS = ['burger', 'pizza', 'wrap', 'dessert', 'drink', 'g
 
 export const PAYMENT_METHODS = ['CASH', 'CARD'];
 
+export const THEME_PRESETS = ['orange', 'red', 'green', 'blue', 'dark'];
+
+export const ALARM_SOUNDS = ['alarm', 'bell', 'chime', 'siren', 'beep'];
+
 export const PAYMENT_LABELS = {
   CASH: 'Cash on Delivery',
   CARD: 'Card payment',

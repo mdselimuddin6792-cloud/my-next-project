@@ -16,6 +16,8 @@ import {
 } from '../auth.js';
 import { foodOut, orderOut, restaurantOut, settingsOut } from '../serialize.js';
 import { broadcast, openEventStream } from '../events.js';
+import { ALARM_SOUNDS, THEME_PRESETS } from '../constants.js';
+import { removeSubscription, saveSubscription, sendTestPush, subscriptionStatus } from '../push.js';
 import { CATEGORY_ICONS, ORDER_STATUSES, STATUS_FLOW } from '../constants.js';
 
 const router = Router();
@@ -118,8 +120,23 @@ router.get('/stats', (req, res) => {
     customers: Number(get('SELECT COUNT(*) AS c FROM customers')?.c || 0),
   };
   const recent = all('SELECT * FROM orders ORDER BY id DESC LIMIT 5');
+  const paidRow = get(
+    "SELECT COUNT(*) AS paid, COALESCE(SUM(total_baisa), 0) AS amount FROM orders WHERE payment_status = 'PAID'",
+  );
+  const unpaidRow = get(
+    "SELECT COUNT(*) AS unpaid FROM orders WHERE payment_status <> 'PAID' AND status <> 'CANCELLED'",
+  );
+  const cashPendingRow = get(
+    "SELECT COUNT(*) AS cash_pending FROM orders WHERE payment_status <> 'PAID' AND payment_method = 'CASH' AND status IN ('NEW','ACCEPTED','PREPARING','READY','OUT_FOR_DELIVERY')",
+  );
   res.json({
     status_counts: statusCounts,
+    payments: {
+      paid_orders: Number(paidRow?.paid || 0),
+      paid_amount: Number(paidRow?.amount || 0) / 1000,
+      unpaid_orders: Number(unpaidRow?.unpaid || 0),
+      cash_pending: Number(cashPendingRow?.cash_pending || 0),
+    },
     active_orders: statusCounts.NEW + statusCounts.ACCEPTED + statusCounts.PREPARING + statusCounts.READY + statusCounts.OUT_FOR_DELIVERY,
     today_orders: Number(today?.orders || 0),
     today_revenue: Number(today?.revenue || 0) / 1000,
@@ -423,6 +440,46 @@ function ordersWithItems(rows) {
 }
 
 /* Live stream: new orders and status changes reach open admin panels. */
+/* ------------------------------------------------------------------ */
+/* Background push alerts for admin devices                            */
+/* ------------------------------------------------------------------ */
+
+router.get('/push/status', (req, res) => {
+  res.json({ push: subscriptionStatus() });
+});
+
+/* A device subscription is stored independently of the session, so alerts keep
+   arriving after the admin signs out or closes the dashboard. */
+router.post('/push/subscribe', sameOriginOnly, (req, res) => {
+  try {
+    const push = saveSubscription({
+      subscription: req.body?.subscription,
+      adminId: req.admin?.id ?? null,
+      userAgent: req.get('user-agent') || '',
+    });
+    res.status(201).json({ push });
+  } catch (error) {
+    res.status(error.status || 400).json({ error: String(error.message || 'Could not register this device.') });
+  }
+});
+
+router.post('/push/unsubscribe', sameOriginOnly, (req, res) => {
+  const push = removeSubscription(req.body?.endpoint || '');
+  res.json({ push });
+});
+
+router.post('/push/test', sameOriginOnly, async (req, res) => {
+  try {
+    const result = await sendTestPush({ adminName: req.admin?.username || '' });
+    if (!result.total) {
+      return res.status(409).json({ error: 'No registered devices yet. Enable notifications on this phone first.', ...result });
+    }
+    res.json(result);
+  } catch (error) {
+    res.status(502).json({ error: String(error?.message || 'Test notification failed.') });
+  }
+});
+
 router.get('/events', (req, res) => {
   openEventStream(req, res);
 });
@@ -473,7 +530,12 @@ router.patch('/orders/:id', sameOriginOnly, (req, res) => {
   const status = req.body?.status === undefined ? null : str(req.body.status).toUpperCase();
   const adminNotes = req.body?.admin_notes === undefined ? null : str(req.body.admin_notes);
   if (adminNotes !== null && adminNotes.length > 500) return bad(res, 'Order notes must be 500 characters or fewer.');
-  if (!status && adminNotes === null) return bad(res, 'Nothing to update.');
+  const paymentStatus =
+    req.body?.payment_status === undefined ? null : str(req.body.payment_status).toUpperCase();
+  if (paymentStatus !== null && !['PAID', 'UNPAID'].includes(paymentStatus)) {
+    return bad(res, 'Payment status must be PAID or UNPAID.');
+  }
+  if (!status && adminNotes === null && paymentStatus === null) return bad(res, 'Nothing to update.');
 
   if (status && status !== order.status) {
     if (!ORDER_STATUSES.includes(status)) return bad(res, 'Unknown order status.');
@@ -504,6 +566,14 @@ router.patch('/orders/:id', sameOriginOnly, (req, res) => {
     }
     if (adminNotes !== null) {
       run('UPDATE orders SET admin_notes = ?, updated_at = ? WHERE id = ?', [adminNotes, now(), id]);
+    }
+    if (paymentStatus !== null && paymentStatus !== (order.payment_status || 'UNPAID')) {
+      run('UPDATE orders SET payment_status = ?, paid_at = ?, updated_at = ? WHERE id = ?', [
+        paymentStatus,
+        paymentStatus === 'PAID' ? now() : null,
+        now(),
+        id,
+      ]);
     }
   });
 
@@ -603,12 +673,32 @@ router.patch('/settings', sameOriginOnly, (req, res) => {
     updates.min_order_baisa = min;
   }
   if (body.is_open !== undefined) updates.is_open = boolInt(body.is_open, 1);
-  for (const key of ['primary_color', 'accent_color']) {
+  for (const key of ['primary_color', 'accent_color', 'secondary_color', 'background_color', 'button_color', 'text_color']) {
     if (body[key] !== undefined) {
       const color = str(body[key]);
-      if (!/^#[0-9a-fA-F]{6}$/.test(color)) return bad(res, 'Colors must be hex values such as #0E5C4A.');
+      if (!/^#[0-9a-fA-F]{6}$/.test(color)) return bad(res, 'Colors must be hex values such as #FF6A13.');
       updates[key] = color;
     }
+  }
+  if (body.theme_preset !== undefined) {
+    const preset = str(body.theme_preset).toLowerCase();
+    if (!THEME_PRESETS.includes(preset)) return bad(res, 'Unknown theme preset.');
+    updates.theme_preset = preset;
+  }
+  if (body.alarm_sound !== undefined) {
+    const sound = str(body.alarm_sound).toLowerCase();
+    if (!ALARM_SOUNDS.includes(sound)) return bad(res, 'Unknown alarm sound.');
+    updates.alarm_sound = sound;
+  }
+  if (body.alarm_volume !== undefined) {
+    const volume = Number(body.alarm_volume);
+    if (!Number.isFinite(volume) || volume < 0 || volume > 1) return bad(res, 'Alarm volume must be between 0 and 1.');
+    updates.alarm_volume = volume;
+  }
+  if (body.alarm_max_seconds !== undefined) {
+    const seconds = Math.round(Number(body.alarm_max_seconds));
+    if (!Number.isFinite(seconds) || seconds < 10 || seconds > 900) return bad(res, 'Alarm duration must be 10-900 seconds.');
+    updates.alarm_max_seconds = seconds;
   }
 
   const fields = Object.keys(updates);

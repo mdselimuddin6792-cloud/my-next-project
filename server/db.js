@@ -170,6 +170,13 @@ CREATE TABLE IF NOT EXISTS uploads (
 /* Admin devices registered for background order alerts (Web Push).
    The subscription is tied to the device, not to a dashboard session, so an
    admin who is logged out still receives new-order notifications. */
+/* Small server-side secret store (VAPID keys, push diagnostics). */
+CREATE TABLE IF NOT EXISTS app_secrets (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS push_subscriptions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   endpoint TEXT NOT NULL UNIQUE,
