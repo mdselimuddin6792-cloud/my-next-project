@@ -1,0 +1,29 @@
+{
+  "name": "my-food",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "MY FOOD - mobile-first food delivery platform (customer app + admin panel)",
+  "scripts": {
+    "build": "vite build",
+    "start": "node server/index.js",
+    "dev": "node server/index.js",
+    "test": "node --test --test-concurrency=1 tests/",
+    "seed": "node server/seed.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "multer": "^1.4.5-lts.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "^6.28.0",
+    "sql.js": "^1.12.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "vite": "^5.4.11"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
