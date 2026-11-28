@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import Icon from '../components/Icon.jsx';
 import { api } from '../api.js';
-import { formatDateTime, money, STATUS_META, timeAgo } from '../settings.jsx';
+import { copyText, formatDateTime, money, PAYMENT_META, STATUS_META, timeAgo } from '../settings.jsx';
 import { Spinner, StatusBadge, useToast } from '../components/ui.jsx';
 
 const FILTERS = ['ALL', ...Object.keys(STATUS_META)];
@@ -13,6 +13,37 @@ function waNumber(phone) {
   if (digits.startsWith('968')) return digits;
   if (digits.length === 8) return `968${digits}`;
   return digits;
+}
+
+/** One tap gives the rider/kitchen everything they need, ready to paste. */
+function orderSummary(order) {
+  const gps =
+    order.delivery_latitude != null && order.delivery_longitude != null
+      ? `${Number(order.delivery_latitude).toFixed(5)}, ${Number(order.delivery_longitude).toFixed(5)}`
+      : '';
+  const lines = [
+    `Order ${order.order_number}`,
+    `Status: ${order.status_label || STATUS_META[order.status]?.label || order.status}`,
+    `Payment: ${PAYMENT_META[order.payment_method]?.label || 'Cash on Delivery'} (${order.paid ? 'PAID' : 'UNPAID'})`,
+    `Customer: ${order.customer_name}`,
+    `Phone: ${order.customer_phone}`,
+    `Address: ${order.delivery_address}`,
+    gps ? `GPS: ${gps}` : '',
+    order.restaurant_name ? `Restaurant: ${order.restaurant_name}` : '',
+    '',
+    'Items:',
+    ...(order.items || []).map(
+      (item) =>
+        `- ${item.quantity}x ${item.name} · ${money(item.unit_price ?? item.price)} OMR each · ${money(item.line_total)} OMR`,
+    ),
+    '',
+    `Subtotal: ${money(order.subtotal)} OMR`,
+    `Delivery fee: ${money(order.delivery_fee)} OMR`,
+    `Total: ${money(order.total)} OMR`,
+    order.notes ? `Customer note: ${order.notes}` : '',
+    order.admin_notes ? `Note: ${order.admin_notes}` : '',
+  ];
+  return lines.filter((line) => line !== '').join('\n');
 }
 
 export default function Orders() {
@@ -85,6 +116,25 @@ export default function Orders() {
       setOrders((prev) => (prev || []).map((row) => (row.id === order.id ? { ...row, acknowledged: true } : row)));
     } catch {
       /* the banner keeps alerting; reopening the order retries */
+    }
+  };
+
+  const copy = async (label, value) => {
+    const ok = await copyText(value);
+    push(ok ? `${label} copied.` : `Could not copy the ${label.toLowerCase()}.`, ok ? 'success' : 'error');
+  };
+
+  const togglePaid = async (order) => {
+    const next = order.paid ? 'UNPAID' : 'PAID';
+    setBusyId(order.id);
+    try {
+      const data = await api.patch(`/api/admin/orders/${order.id}`, { payment_status: next });
+      setOrders((prev) => (prev || []).map((row) => (row.id === order.id ? data.order : row)));
+      push(next === 'PAID' ? `${order.order_number} marked paid.` : `${order.order_number} marked unpaid.`, 'success');
+    } catch (error) {
+      push(error.message || 'Could not update the payment status.', 'error');
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -178,6 +228,11 @@ export default function Orders() {
                     <div className="small muted">
                       {order.customer_name} · {money(order.total)} OMR · {timeAgo(order.created_at)}
                     </div>
+                    <div className="tag-row">
+                      <span className={`pay-pill ${order.paid ? 'paid' : 'unpaid'}`}>
+                        {order.paid ? 'Paid' : 'Unpaid'} · {PAYMENT_META[order.payment_method]?.short || 'Cash'}
+                      </span>
+                    </div>
                   </div>
                   <span className="tiny muted">{open ? 'Hide' : 'Details'}</span>
                 </button>
@@ -186,7 +241,7 @@ export default function Orders() {
                   <div className="order-body">
                     <div className="row-actions">
                       <a className="btn btn-sm btn-soft" href={`tel:${order.customer_phone}`}>
-                        <Icon name="phone" size={14} /> Call
+                        <Icon name="phone" size={14} /> Call customer
                       </a>
                       <a
                         className="btn btn-sm btn-soft"
@@ -206,9 +261,19 @@ export default function Orders() {
                         target="_blank"
                         rel="noreferrer"
                       >
-                        <Icon name="location" size={14} /> {order.delivery_latitude != null ? 'Map pin' : 'Map'}
+                        <Icon name="location" size={14} /> {order.delivery_latitude != null ? 'Open GPS pin' : 'Open map'}
                       </a>
+                      <button type="button" className="btn btn-sm btn-ghost" onClick={() => copy('Phone', order.customer_phone)}>
+                        <Icon name="copy" size={14} /> Copy phone
+                      </button>
+                      <button type="button" className="btn btn-sm btn-ghost" onClick={() => copy('Address', order.delivery_address)}>
+                        <Icon name="copy" size={14} /> Copy address
+                      </button>
                     </div>
+
+                    <button type="button" className="btn btn-copy" onClick={() => copy('Order', orderSummary(order))}>
+                      <Icon name="copy" size={16} /> Copy complete order
+                    </button>
 
                     <div className="kv">
                       <div>
@@ -231,6 +296,18 @@ export default function Orders() {
                           </strong>
                         </div>
                       ) : null}
+                      <div>
+                        <span>Order ID</span>
+                        <strong className="mono-num">{order.order_number}</strong>
+                      </div>
+                      <div>
+                        <span>Payment method</span>
+                        <strong>{PAYMENT_META[order.payment_method]?.label || 'Cash on Delivery'}</strong>
+                      </div>
+                      <div>
+                        <span>Payment status</span>
+                        <strong className={order.paid ? 'paid-text' : 'unpaid-text'}>{order.paid ? 'Paid' : 'Unpaid'}</strong>
+                      </div>
                       <div>
                         <span>Placed</span>
                         <strong>{formatDateTime(order.created_at)}</strong>
@@ -297,6 +374,15 @@ export default function Orders() {
                         </button>
                       ) : null}
                       {!nextMain && !canCancel ? <span className="small muted">This order is closed.</span> : null}
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${order.paid ? 'btn-ghost' : 'btn-soft'}`}
+                        disabled={busy}
+                        onClick={() => togglePaid(order)}
+                      >
+                        <Icon name={order.paid ? 'close' : 'check'} size={14} />
+                        {order.paid ? 'Mark unpaid' : 'Mark as paid'}
+                      </button>
                     </div>
 
                     <div className="field">
