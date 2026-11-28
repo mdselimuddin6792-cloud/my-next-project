@@ -20,6 +20,10 @@ const pinIcon = () =>
  *
  * `readOnly` renders the same map as a static preview (order tracking page).
  * No API key is needed: standard OSM raster tiles are used.
+ *
+ * Animations are disabled on purpose. The map lives inside cards that mount and
+ * unmount with navigation, and an in-flight pan/zoom frame touching a detached
+ * container throws inside Leaflet, so every move is applied instantly.
  */
 export default function MapPicker({ value, onChange, height = 240, readOnly = false }) {
   const holderRef = useRef(null);
@@ -34,6 +38,7 @@ export default function MapPicker({ value, onChange, height = 240, readOnly = fa
 
   const attachDrag = (marker) => {
     marker.on('dragend', () => {
+      if (!mapRef.current) return;
       const position = marker.getLatLng();
       onChangeRef.current?.({
         latitude: Number(position.lat.toFixed(6)),
@@ -52,6 +57,10 @@ export default function MapPicker({ value, onChange, height = 240, readOnly = fa
       zoom: hasValue ? 16 : 12,
       zoomControl: !readOnly,
       scrollWheelZoom: false,
+      zoomAnimation: false,
+      fadeAnimation: false,
+      markerZoomAnimation: false,
+      inertia: false,
     });
     L.tileLayer(TILE_URL, { maxZoom: 19, attribution: ATTRIBUTION }).addTo(map);
     mapRef.current = map;
@@ -81,11 +90,20 @@ export default function MapPicker({ value, onChange, height = 240, readOnly = fa
     }
 
     // The card can be laid out after Leaflet measures it; nudge the size once.
-    const resize = window.setTimeout(() => map.invalidateSize(), 80);
+    const resize = window.setTimeout(() => {
+      if (mapRef.current === map) map.invalidateSize({ animate: false });
+    }, 80);
+
     return () => {
       window.clearTimeout(resize);
-      map.remove();
-      mapRef.current = null;
+      try {
+        map.stop();
+        map.off();
+        map.remove();
+      } catch {
+        /* the container was already detached; nothing left to clean up */
+      }
+      if (mapRef.current === map) mapRef.current = null;
       markerRef.current = null;
     };
     // The map is created once; later value changes are handled below.
@@ -102,7 +120,10 @@ export default function MapPicker({ value, onChange, height = 240, readOnly = fa
     } else {
       markerRef.current.setLatLng(latlng);
     }
-    map.setView(latlng, Math.max(map.getZoom(), 15));
+    // Only recentre when the pin actually moved away from the middle.
+    if (map.getCenter().distanceTo(latlng) > 1) {
+      map.setView(latlng, Math.max(map.getZoom(), 15), { animate: false });
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [latitude, longitude, hasValue, readOnly]);
 
