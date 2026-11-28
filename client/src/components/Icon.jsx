@@ -60,6 +60,16 @@ const paths = {
   refresh: <><path d="M20 11a8 8 0 1 0-2.4 5.7" /><path d="M20 5v6h-6" /></>,
   eye: <><path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6Z" /><circle cx="12" cy="12" r="2.6" /></>,
   bike: <><circle cx="6" cy="17" r="3" /><circle cx="18" cy="17" r="3" /><path d="M9 17h6l-2-7h-3M13 6h3l2 11" /></>,
+  bell: <><path d="M6 9a6 6 0 0 1 12 0c0 4 1.5 5.5 1.5 5.5H4.5S6 13 6 9Z" /><path d="M10 18a2 2 0 0 0 4 0" /></>,
+  'bell-off': (
+    <>
+      <path d="M6 9a6 6 0 0 1 9.3-5" />
+      <path d="M18 12.5c0 1.2.3 2 .5 2.5H8" />
+      <path d="M10 18a2 2 0 0 0 4 0" />
+      <path d="M4 4l16 16" />
+    </>
+  ),
+  crosshair: <><circle cx="12" cy="12" r="7" /><path d="M12 2v4M12 18v4M2 12h4M18 12h4" /><circle cx="12" cy="12" r="1.6" /></>,
 };
 
 export default function Icon({ name = 'other', size = 18, strokeWidth = 1.8, className = '', style }) {
