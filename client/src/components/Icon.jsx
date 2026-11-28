@@ -70,6 +70,48 @@ const paths = {
     </>
   ),
   crosshair: <><circle cx="12" cy="12" r="7" /><path d="M12 2v4M12 18v4M2 12h4M18 12h4" /><circle cx="12" cy="12" r="1.6" /></>,
+  cash: (
+    <>
+      <rect x="2.5" y="6" width="19" height="12" rx="2.5" />
+      <circle cx="12" cy="12" r="2.6" />
+      <path d="M6 9.5v5M18 9.5v5" />
+    </>
+  ),
+  card: (
+    <>
+      <rect x="2.5" y="5" width="19" height="14" rx="2.5" />
+      <path d="M2.5 10h19" />
+      <path d="M6 15h4" />
+    </>
+  ),
+  wallet: (
+    <>
+      <path d="M4 7.5A2.5 2.5 0 0 1 6.5 5H18v3" />
+      <rect x="3" y="8" width="18" height="11" rx="2.5" />
+      <path d="M16.5 13.5h1.5" />
+    </>
+  ),
+  copy: (
+    <>
+      <rect x="9" y="9" width="11" height="11" rx="2" />
+      <path d="M15 6V5a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h1" />
+    </>
+  ),
+  volume: (
+    <>
+      <path d="M5 9.5h3L12 6v12L8 14.5H5Z" />
+      <path d="M16 9a4 4 0 0 1 0 6" />
+    </>
+  ),
+  send: <><path d="M4 12 20 4l-6.5 16-3-6.5Z" /><path d="m10.5 13.5 4-4" /></>,
+  palette: (
+    <>
+      <path d="M12 3a9 9 0 1 0 0 18c1.4 0 2-1 2-2s-.8-2-.8-3c0-1 .8-2 2-2H18a3 3 0 0 0 3-3c0-4-4-8-9-8Z" />
+      <circle cx="8" cy="10" r="1.1" />
+      <circle cx="12" cy="7.5" r="1.1" />
+      <circle cx="7" cy="14.5" r="1.1" />
+    </>
+  ),
 };
 
 export default function Icon({ name = 'other', size = 18, strokeWidth = 1.8, className = '', style }) {
