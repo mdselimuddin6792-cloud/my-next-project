@@ -5,15 +5,21 @@
    ============================================================ */
 
 :root {
-  --brand: #0f8b6c;
-  --brand-dark: #0a6b54;
-  --brand-soft: #e6f5f0;
-  --accent: #ff8a4c;
-  --accent-soft: #fff0e6;
-  --ink: #14201c;
-  --muted: #6d7d77;
-  --line: #e5ece9;
-  --bg: #f6f8f7;
+  --brand: #ff6a13;
+  --brand-dark: #d9530a;
+  --brand-soft: #ffe9db;
+  --accent: #ffb020;
+  --accent-soft: #fff4dd;
+  --secondary: #1f7a5c;
+  --secondary-soft: #e4f5ee;
+  --button: #ff6a13;
+  --button-dark: #d9530a;
+  --app-bg: #fff8f3;
+  --surface-tint: #fff1e7;
+  --ink: #241a12;
+  --muted: #7a6a5d;
+  --line: #f2e3d7;
+  --bg: #fff8f3;
   --card: #ffffff;
   --danger: #d3453b;
   --danger-soft: #fdecea;
@@ -46,7 +52,7 @@ body {
 body {
   font-family: var(--font);
   color: var(--ink);
-  background: var(--bg);
+  background: var(--app-bg, var(--bg));
   -webkit-font-smoothing: antialiased;
   line-height: 1.45;
 }
@@ -125,7 +131,7 @@ p {
   padding: 0 1.05rem;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
-  background: var(--brand);
+  background: var(--button, var(--brand));
   color: #fff;
   font-weight: 700;
   font-size: 0.94rem;
