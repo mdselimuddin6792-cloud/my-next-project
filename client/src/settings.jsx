@@ -13,8 +13,16 @@ export const defaultSettings = {
   delivery_fee: 0.5,
   min_order: 0,
   is_open: true,
-  primary_color: '#0f8b6c',
-  accent_color: '#ff8a4c',
+  primary_color: '#FF6A13',
+  accent_color: '#FF9F1C',
+  secondary_color: '#FFB703',
+  background_color: '#FFF8F3',
+  button_color: '#FF6A13',
+  text_color: '#241A12',
+  theme_preset: 'orange',
+  alarm_sound: 'alarm',
+  alarm_volume: 0.85,
+  alarm_max_seconds: 300,
   address: '',
 };
 
@@ -33,11 +41,26 @@ function applyTheme(settings) {
   const root = document.documentElement;
   const primary = settings.primary_color || defaultSettings.primary_color;
   const accent = settings.accent_color || defaultSettings.accent_color;
+  const secondary = settings.secondary_color || defaultSettings.secondary_color;
+  const background = settings.background_color || defaultSettings.background_color;
+  const button = settings.button_color || primary;
+  const text = settings.text_color || defaultSettings.text_color;
+
   root.style.setProperty('--brand', primary);
   root.style.setProperty('--brand-dark', adjust(primary, 0.76) || primary);
-  root.style.setProperty('--brand-soft', adjust(primary, 1.86) || '#e6f5f0');
+  root.style.setProperty('--brand-soft', adjust(primary, 1.86) || '#ffe9db');
   root.style.setProperty('--accent', accent);
   root.style.setProperty('--accent-soft', adjust(accent, 1.82) || '#fff0e6');
+  root.style.setProperty('--secondary', secondary);
+  root.style.setProperty('--secondary-soft', adjust(secondary, 1.8) || '#fff4d6');
+  root.style.setProperty('--app-bg', background);
+  root.style.setProperty('--surface-tint', adjust(background, 0.97) || background);
+  root.style.setProperty('--button', button);
+  root.style.setProperty('--button-dark', adjust(button, 0.82) || button);
+  root.style.setProperty('--ink', text);
+  root.style.setProperty('--ink-soft', adjust(text, 1.9) || text);
+  root.style.setProperty('--is-dark', settings.theme_preset === 'dark' ? '1' : '0');
+
   document.title = settings.business_name || 'MY FOOD';
   const icon = document.getElementById('app-favicon');
   if (icon) icon.setAttribute('href', settings.logo_url || '/logo.svg');
@@ -144,3 +167,112 @@ export const STATUS_META = {
 };
 
 export const STATUS_SEQUENCE = ['NEW', 'ACCEPTED', 'PREPARING', 'READY', 'OUT_FOR_DELIVERY', 'DELIVERED'];
+
+/** One-click palettes offered in Admin → Settings → Theme. */
+export const THEME_PRESETS = [
+  {
+    id: 'orange',
+    label: 'Orange',
+    swatch: '#FF6A13',
+    colors: {
+      primary_color: '#FF6A13',
+      accent_color: '#FF9F1C',
+      secondary_color: '#FFB703',
+      background_color: '#FFF8F3',
+      button_color: '#FF6A13',
+      text_color: '#241A12',
+    },
+  },
+  {
+    id: 'red',
+    label: 'Red',
+    swatch: '#E23744',
+    colors: {
+      primary_color: '#E23744',
+      accent_color: '#FF6B6B',
+      secondary_color: '#FFB4A2',
+      background_color: '#FFF6F5',
+      button_color: '#E23744',
+      text_color: '#2A1416',
+    },
+  },
+  {
+    id: 'green',
+    label: 'Green',
+    swatch: '#0F8B5F',
+    colors: {
+      primary_color: '#0F8B5F',
+      accent_color: '#37B47E',
+      secondary_color: '#F2B705',
+      background_color: '#F4FBF7',
+      button_color: '#0F8B5F',
+      text_color: '#10251C',
+    },
+  },
+  {
+    id: 'blue',
+    label: 'Blue',
+    swatch: '#1B6EF3',
+    colors: {
+      primary_color: '#1B6EF3',
+      accent_color: '#4C9AFF',
+      secondary_color: '#FFB703',
+      background_color: '#F4F8FF',
+      button_color: '#1B6EF3',
+      text_color: '#111A2E',
+    },
+  },
+  {
+    id: 'dark',
+    label: 'Dark mode',
+    swatch: '#12100E',
+    colors: {
+      primary_color: '#FF8A3D',
+      accent_color: '#FFB703',
+      secondary_color: '#FFD166',
+      background_color: '#12100E',
+      button_color: '#FF8A3D',
+      text_color: '#F7F1EA',
+    },
+  },
+];
+
+export const PAYMENT_META = {
+  CASH: { label: 'Cash on Delivery', short: 'Cash', icon: 'wallet' },
+  CARD: { label: 'Card payment', short: 'Card', icon: 'card' },
+};
+
+export const ALARM_SOUND_OPTIONS = [
+  { id: 'alarm', label: 'Alarm', hint: 'Classic loud three-tone' },
+  { id: 'bell', label: 'Bell', hint: 'Deep double ring' },
+  { id: 'chime', label: 'Chime', hint: 'Soft rising notes' },
+  { id: 'siren', label: 'Siren', hint: 'Rising and falling wail' },
+  { id: 'beep', label: 'Beep', hint: 'Fast short pips' },
+];
+
+/** Clipboard helper with a fallback for older Android browsers. */
+export async function copyText(text) {
+  const value = String(text ?? '');
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(value);
+      return true;
+    }
+  } catch {
+    /* fall through to the legacy path */
+  }
+  try {
+    const area = document.createElement('textarea');
+    area.value = value;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(area);
+    return ok;
+  } catch {
+    return false;
+  }
+}
