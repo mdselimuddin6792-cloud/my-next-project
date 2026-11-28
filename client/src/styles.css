@@ -1720,3 +1720,302 @@ p {
     filter: brightness(1.12);
   }
 }
+
+/* ============================================================
+   Payment selection, payment status and copy actions
+   ============================================================ */
+.pay-options {
+  display: grid;
+  gap: 10px;
+}
+
+.pay-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 64px;
+  padding: 12px 14px;
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.12s ease;
+}
+
+.pay-option:active {
+  transform: scale(0.995);
+}
+
+.pay-option.active {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 3px var(--brand-soft);
+}
+
+.pay-option:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.pay-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 40px;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: var(--brand-soft);
+  color: var(--brand-dark);
+}
+
+.pay-option.active .pay-icon {
+  background: var(--brand);
+  color: #fff;
+}
+
+.pay-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pay-text strong {
+  font-size: 0.95rem;
+}
+
+.pay-radio {
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+  border: 2px solid var(--line);
+  border-radius: 50%;
+}
+
+.pay-option.active .pay-radio {
+  border-color: var(--brand);
+  background: radial-gradient(circle, var(--brand) 0 52%, transparent 53%);
+}
+
+.pay-summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.pay-summary > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.pay-amount {
+  font-size: 1rem;
+  white-space: nowrap;
+}
+
+.pay-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.pay-pill.paid {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.pay-pill.unpaid {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.paid-text {
+  color: var(--ok);
+}
+
+.unpaid-text {
+  color: var(--warn);
+}
+
+.btn-copy {
+  gap: 6px;
+  border: 1.5px solid var(--brand);
+  background: var(--brand-soft);
+  color: var(--brand-dark);
+  font-weight: 700;
+}
+
+.btn-copy:active {
+  background: var(--brand);
+  color: #fff;
+}
+
+.tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tag-row span {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--surface-tint);
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+/* ============================================================
+   Admin appearance + sound controls
+   ============================================================ */
+.theme-presets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(82px, 1fr));
+  gap: 8px;
+}
+
+.theme-dot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 8px;
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.theme-dot.active {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+
+.theme-preview {
+  display: flex;
+  gap: 4px;
+}
+
+.theme-preview i {
+  display: block;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+}
+
+.theme-preview-btn {
+  width: 100%;
+  padding: 8px;
+  border-radius: var(--radius-sm);
+  font-size: 0.74rem;
+  font-weight: 800;
+  text-align: center;
+}
+
+.color-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  gap: 10px;
+}
+
+.color-input {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.color-input input[type='color'] {
+  width: 42px;
+  height: 34px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+}
+
+.sound-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.form-grid {
+  display: grid;
+  gap: 12px;
+}
+
+.field-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.stat-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.85rem;
+}
+
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.hint {
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+
+.notice-warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 22%, transparent);
+}
+
+/* ============================================================
+   Dark theme surfaces (set by the admin appearance settings)
+   ============================================================ */
+:root[data-theme='dark'] {
+  --card: #1b1714;
+  --line: #332b25;
+  --muted: #b7a697;
+  --surface-tint: #221d18;
+}
+
+:root[data-theme='dark'] .topbar,
+:root[data-theme='dark'] .bottom-nav,
+:root[data-theme='dark'] .admin-nav,
+:root[data-theme='dark'] .panel,
+:root[data-theme='dark'] .stat-card,
+:root[data-theme='dark'] .rest-card,
+:root[data-theme='dark'] .cart-line,
+:root[data-theme='dark'] .sheet,
+:root[data-theme='dark'] .searchbar,
+:root[data-theme='dark'] .pay-option {
+  background: var(--card);
+  color: var(--ink);
+}
+
+:root[data-theme='dark'] input,
+:root[data-theme='dark'] textarea,
+:root[data-theme='dark'] select {
+  background: #241f1a;
+  color: var(--ink);
+  border-color: var(--line);
+}
