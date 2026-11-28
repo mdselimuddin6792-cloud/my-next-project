@@ -77,6 +77,8 @@ test('seed data is served from the database with OMR prices', async () => {
   assert.equal(burger.price_baisa, 1500);
   state.restaurantId = restaurants.data.restaurants[0].id;
   state.burger = burger;
+  state.otherItem = items.find((item) => item.id !== burger.id);
+  assert.ok(state.otherItem, 'restaurant should have more than one item');
 
   const featured = await anon('GET', '/api/featured');
   assert.ok(featured.data.items.length >= 3);
@@ -190,19 +192,15 @@ test('customer places an order and the admin panel receives it', async () => {
   assert.equal(feeUpdate.status, 200);
   assert.equal(feeUpdate.data.settings.delivery_fee, 0.8);
 
-  const placed = await anon('POST', '/api/orders', {
+  // an item from another restaurant's menu is a bad request
+  const wrongRestaurant = await anon('POST', '/api/orders', {
     restaurant_id: state.restaurantId,
-    items: [
-      { food_item_id: state.burger.id, quantity: 2 },
-      { food_item_id: state.newFoodId, quantity: 1 },
-    ],
+    items: [{ food_item_id: state.newFoodId, quantity: 1 }],
     customer_name: 'Ahmed Al Balushi',
     customer_phone: '+968 9234 5678',
     delivery_address: 'Villa 12, Al Khuwair, Muscat',
-    notes: 'Extra napkins please',
   });
-  // the second item is disabled, so this order must be rejected
-  assert.equal(placed.status, 409);
+  assert.equal(wrongRestaurant.status, 400);
 
   const valid = await anon('POST', '/api/orders', {
     restaurant_id: state.restaurantId,
@@ -223,6 +221,24 @@ test('customer places an order and the admin panel receives it', async () => {
   assert.equal(order.timeline[0].status, 'NEW');
   state.orderNumber = order.order_number;
   state.orderId = order.id;
+
+  const multi = await anon('POST', '/api/orders', {
+    restaurant_id: state.restaurantId,
+    items: [
+      { food_item_id: state.burger.id, quantity: 1 },
+      { food_item_id: state.otherItem.id, quantity: 3 },
+    ],
+    customer_name: 'Mariam Said',
+    customer_phone: '9111 2233',
+    delivery_address: 'Flat 4, Al Ghubra, Muscat',
+  });
+  assert.equal(multi.status, 201);
+  assert.equal(multi.data.order.items.length, 2);
+  assert.equal(
+    multi.data.order.subtotal,
+    Number((1.7 + state.otherItem.price * 3).toFixed(3)),
+  );
+  state.multiOrderId = multi.data.order.id;
 
   const adminOrders = await admin('GET', '/api/admin/orders?status=NEW');
   assert.equal(adminOrders.status, 200);
