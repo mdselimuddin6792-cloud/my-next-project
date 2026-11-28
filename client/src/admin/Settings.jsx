@@ -1,11 +1,29 @@
 import { useEffect, useState } from 'react';
 import Icon from '../components/Icon.jsx';
 import { api } from '../api.js';
-import { useSettings } from '../settings.jsx';
+import { ALARM_SOUND_OPTIONS, THEME_PRESETS, useSettings } from '../settings.jsx';
 import { Spinner, Switch, useToast } from '../components/ui.jsx';
 import AdminImage from './AdminImage.jsx';
+import { previewSound, unlockAudio } from './orderAlarm.js';
+import {
+  currentSubscription,
+  disablePush,
+  enablePush,
+  notificationPermission,
+  pushSupported,
+  sendTestPush,
+} from '../push.js';
 
 const toInput = (value) => (value === null || value === undefined || value === '' ? '' : Number(value).toFixed(3));
+
+const COLOR_FIELDS = [
+  { key: 'primary_color', label: 'Primary color' },
+  { key: 'secondary_color', label: 'Secondary color' },
+  { key: 'background_color', label: 'Background color' },
+  { key: 'button_color', label: 'Button color' },
+  { key: 'text_color', label: 'Text color' },
+  { key: 'accent_color', label: 'Accent color' },
+];
 
 export default function Settings() {
   const { settings, refresh } = useSettings();
@@ -14,6 +32,8 @@ export default function Settings() {
   const [saving, setSaving] = useState(false);
   const [password, setPassword] = useState({ current: '', next: '', confirm: '' });
   const [savingPassword, setSavingPassword] = useState(false);
+  const [pushState, setPushState] = useState({ loading: true, status: null, registered: false, permission: 'default' });
+  const [pushBusy, setPushBusy] = useState(false);
 
   useEffect(() => {
     if (!settings || form) return;
@@ -27,12 +47,39 @@ export default function Settings() {
       delivery_fee: toInput(settings.delivery_fee),
       min_order: toInput(settings.min_order),
       is_open: !!settings.is_open,
-      primary_color: settings.primary_color || '#0f8b6c',
-      accent_color: settings.accent_color || '#ff8a4c',
+      primary_color: settings.primary_color || '#FF6A13',
+      accent_color: settings.accent_color || '#FF9F1C',
+      secondary_color: settings.secondary_color || '#FFB703',
+      background_color: settings.background_color || '#FFF8F3',
+      button_color: settings.button_color || settings.primary_color || '#FF6A13',
+      text_color: settings.text_color || '#241A12',
+      theme_preset: settings.theme_preset || 'orange',
+      alarm_sound: settings.alarm_sound || 'alarm',
+      alarm_volume: Math.round((settings.alarm_volume ?? 0.85) * 100),
+      alarm_max_seconds: settings.alarm_max_seconds ?? 300,
     });
   }, [settings, form]);
 
+  const loadPush = async () => {
+    const permission = notificationPermission();
+    try {
+      const data = await api.get('/api/admin/push/status');
+      const subscription = await currentSubscription();
+      setPushState({ loading: false, status: data.push, registered: !!subscription, permission });
+    } catch {
+      setPushState({ loading: false, status: null, registered: false, permission });
+    }
+  };
+
+  useEffect(() => {
+    loadPush();
+  }, []);
+
   const set = (key) => (value) => setForm((prev) => ({ ...prev, [key]: value }));
+
+  const applyPreset = (preset) => {
+    setForm((prev) => ({ ...prev, theme_preset: preset.id, ...preset.colors }));
+  };
 
   const save = async (event) => {
     event.preventDefault();
@@ -51,9 +98,17 @@ export default function Settings() {
         is_open: !!form.is_open,
         primary_color: form.primary_color,
         accent_color: form.accent_color,
+        secondary_color: form.secondary_color,
+        background_color: form.background_color,
+        button_color: form.button_color,
+        text_color: form.text_color,
+        theme_preset: form.theme_preset,
+        alarm_sound: form.alarm_sound,
+        alarm_volume: Number(form.alarm_volume) / 100,
+        alarm_max_seconds: Number(form.alarm_max_seconds),
       });
       await refresh();
-      push('Business settings saved.', 'success');
+      push('Settings saved. The customer app updated instantly.', 'success');
     } catch (error) {
       push(error.message || 'Could not save the settings.', 'error');
     } finally {
@@ -77,14 +132,60 @@ export default function Settings() {
     }
   };
 
+  const enable = async () => {
+    unlockAudio();
+    setPushBusy(true);
+    try {
+      const status = await enablePush();
+      setPushState({ loading: false, status, registered: true, permission: notificationPermission() });
+      push('This device will now alert you even when the dashboard is closed.', 'success');
+    } catch (error) {
+      push(error.message || 'Could not register this device.', 'error');
+      loadPush();
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const disable = async () => {
+    setPushBusy(true);
+    try {
+      const status = await disablePush();
+      setPushState({ loading: false, status, registered: false, permission: notificationPermission() });
+      push('Background alerts stopped for this device.', 'success');
+    } catch (error) {
+      push(error.message || 'Could not stop alerts.', 'error');
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const test = async () => {
+    unlockAudio();
+    setPushBusy(true);
+    try {
+      const result = await sendTestPush();
+      if (result.sent > 0) push(`Test alert sent to ${result.sent} device${result.sent === 1 ? '' : 's'}.`, 'success');
+      else push(result.message || 'No device is registered yet.', 'error');
+      loadPush();
+    } catch (error) {
+      push(error.message || 'The test alert could not be sent.', 'error');
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
   if (!form) return <Spinner label="Loading settings" />;
+
+  const pushStatus = pushState.status;
+  const unsupported = !pushSupported();
 
   return (
     <div className="admin-grid">
       <div className="admin-page-head">
         <div>
           <h1>Business settings</h1>
-          <p className="small muted">These values power the customer app branding and pricing.</p>
+          <p className="small muted">These values power the customer app branding, pricing and order alerts.</p>
         </div>
       </div>
 
@@ -116,44 +217,6 @@ export default function Settings() {
             />
           </div>
           <AdminImage value={form.logo_url} onChange={set('logo_url')} label="Logo" aspect="square" />
-          <div className="field-row">
-            <div className="field">
-              <label htmlFor="s-primary">Brand color</label>
-              <div className="color-row">
-                <input
-                  id="s-primary"
-                  type="color"
-                  className="color-input"
-                  value={form.primary_color}
-                  onChange={(event) => set('primary_color')(event.target.value)}
-                />
-                <input
-                  className="input mono-num"
-                  value={form.primary_color}
-                  onChange={(event) => set('primary_color')(event.target.value)}
-                  pattern="^#[0-9a-fA-F]{6}$"
-                />
-              </div>
-            </div>
-            <div className="field">
-              <label htmlFor="s-accent">Accent color</label>
-              <div className="color-row">
-                <input
-                  id="s-accent"
-                  type="color"
-                  className="color-input"
-                  value={form.accent_color}
-                  onChange={(event) => set('accent_color')(event.target.value)}
-                />
-                <input
-                  className="input mono-num"
-                  value={form.accent_color}
-                  onChange={(event) => set('accent_color')(event.target.value)}
-                  pattern="^#[0-9a-fA-F]{6}$"
-                />
-              </div>
-            </div>
-          </div>
           <div className="field-row">
             <div className="field">
               <label htmlFor="s-phone">Business phone</label>
@@ -189,6 +252,69 @@ export default function Settings() {
           </div>
         </div>
       </form>
+
+      <div className="panel">
+        <div className="panel-head">
+          <h2>Theme</h2>
+          <span className="status-pill">Admin only</span>
+        </div>
+        <div className="panel-body form-grid">
+          <p className="small muted" style={{ margin: 0 }}>
+            Pick a ready-made palette or fine-tune every colour. Changes apply to the customer app and this panel after saving.
+          </p>
+          <div className="theme-presets" role="group" aria-label="Theme presets">
+            {THEME_PRESETS.map((preset) => (
+              <button
+                type="button"
+                key={preset.id}
+                className={`theme-preset ${form.theme_preset === preset.id ? 'is-active' : ''}`}
+                onClick={() => applyPreset(preset)}
+                aria-pressed={form.theme_preset === preset.id}
+              >
+                <span className="theme-dot" style={{ background: preset.swatch }} />
+                {preset.label}
+              </button>
+            ))}
+          </div>
+          <div className="field-row wrap">
+            {COLOR_FIELDS.map((field) => (
+              <div className="field" key={field.key}>
+                <label htmlFor={`c-${field.key}`}>{field.label}</label>
+                <div className="color-row">
+                  <input
+                    id={`c-${field.key}`}
+                    type="color"
+                    className="color-input"
+                    value={form[field.key]}
+                    onChange={(event) => set(field.key)(event.target.value)}
+                  />
+                  <input
+                    className="input mono-num"
+                    value={form[field.key]}
+                    onChange={(event) => set(field.key)(event.target.value)}
+                    pattern="^#[0-9a-fA-F]{6}$"
+                    aria-label={`${field.label} hex value`}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+          <div
+            className="theme-preview"
+            style={{
+              background: form.background_color,
+              color: form.text_color,
+              borderColor: form.primary_color,
+            }}
+          >
+            <strong style={{ color: form.primary_color }}>{form.business_name || 'MY FOOD'}</strong>
+            <span style={{ color: form.text_color }}>Preview of your storefront</span>
+            <span className="theme-preview-btn" style={{ background: form.button_color }}>
+              Order now
+            </span>
+          </div>
+        </div>
+      </div>
 
       <form className="panel" onSubmit={save}>
         <div className="panel-head">
@@ -234,6 +360,142 @@ export default function Settings() {
           </div>
         </div>
       </form>
+
+      <div className="panel">
+        <div className="panel-head">
+          <h2>Order alerts</h2>
+          <span className="status-pill">{form.alarm_sound}</span>
+        </div>
+        <div className="panel-body form-grid">
+          <div className="field">
+            <label>Alert sound</label>
+            <div className="sound-grid">
+              {ALARM_SOUND_OPTIONS.map((sound) => (
+                <button
+                  type="button"
+                  key={sound.id}
+                  className={`sound-option ${form.alarm_sound === sound.id ? 'is-active' : ''}`}
+                  onClick={() => {
+                    set('alarm_sound')(sound.id);
+                    previewSound(sound.id, Number(form.alarm_volume) / 100);
+                  }}
+                  aria-pressed={form.alarm_sound === sound.id}
+                >
+                  <Icon name="bell" size={15} />
+                  <span>
+                    <strong>{sound.label}</strong>
+                    <small>{sound.hint}</small>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="field">
+            <label htmlFor="s-volume">Volume: {form.alarm_volume}%</label>
+            <input
+              id="s-volume"
+              type="range"
+              min="0"
+              max="100"
+              step="5"
+              value={form.alarm_volume}
+              onChange={(event) => set('alarm_volume')(event.target.value)}
+              onMouseUp={() => previewSound(form.alarm_sound, Number(form.alarm_volume) / 100)}
+              onTouchEnd={() => previewSound(form.alarm_sound, Number(form.alarm_volume) / 100)}
+            />
+          </div>
+          <div className="field-row">
+            <div className="field">
+              <label htmlFor="s-max">Ring until acknowledged, max</label>
+              <select
+                id="s-max"
+                className="input"
+                value={form.alarm_max_seconds}
+                onChange={(event) => set('alarm_max_seconds')(event.target.value)}
+              >
+                <option value={60}>1 minute</option>
+                <option value={180}>3 minutes</option>
+                <option value={300}>5 minutes</option>
+                <option value={600}>10 minutes</option>
+                <option value={900}>15 minutes</option>
+              </select>
+            </div>
+            <div className="field">
+              <label>&nbsp;</label>
+              <button
+                type="button"
+                className="btn btn-outline"
+                onClick={() => previewSound(form.alarm_sound, Number(form.alarm_volume) / 100)}
+              >
+                <Icon name="volume" size={15} /> Preview sound
+              </button>
+            </div>
+          </div>
+          <p className="small muted" style={{ margin: 0 }}>
+            The alarm repeats until you open the new order. It is capped at the duration above so a forgotten phone cannot ring all night.
+          </p>
+          <div>
+            <button type="submit" className="btn btn-primary" disabled={saving}>
+              <Icon name="check" size={15} /> {saving ? 'Saving…' : 'Save settings'}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div className="panel">
+        <div className="panel-head">
+          <h2>Background alerts on this device</h2>
+          <span className={`status-pill ${pushState.registered ? 'ok' : ''}`}>
+            {pushState.registered ? 'Registered' : 'Not registered'}
+          </span>
+        </div>
+        <div className="panel-body form-grid">
+          <p className="small muted" style={{ margin: 0 }}>
+            Register this phone so new orders still alert you when the dashboard is closed or you are signed out. Alerts are stored on the
+            device, not in your login session.
+          </p>
+          {unsupported && (
+            <p className="notice notice-warn">
+              This browser cannot receive background notifications. On Android use Chrome, then install the admin panel from the browser menu
+              (&ldquo;Add to Home screen&rdquo;). iPhone requires adding the site to the Home Screen first.
+            </p>
+          )}
+          {pushState.permission === 'denied' && (
+            <p className="notice notice-warn">
+              Notifications are blocked for this site. Allow them in your browser settings, then reload this page.
+            </p>
+          )}
+          <div className="stat-row">
+            <div className="stat">
+              <span className="small muted">Devices registered</span>
+              <strong>{pushStatus?.devices ?? 0}</strong>
+            </div>
+            <div className="stat">
+              <span className="small muted">Push service</span>
+              <strong>{pushStatus?.configured ? 'Ready' : 'Starting'}</strong>
+            </div>
+            <div className="stat">
+              <span className="small muted">Last alert delivered</span>
+              <strong>{pushStatus?.last_success_at ? new Date(pushStatus.last_success_at).toLocaleString() : 'None yet'}</strong>
+            </div>
+          </div>
+          <div className="btn-row">
+            {!pushState.registered ? (
+              <button type="button" className="btn btn-primary" onClick={enable} disabled={pushBusy || unsupported}>
+                <Icon name="bell" size={15} /> {pushBusy ? 'Registering…' : 'Enable background alerts'}
+              </button>
+            ) : (
+              <button type="button" className="btn btn-outline" onClick={disable} disabled={pushBusy}>
+                <Icon name="close" size={15} /> {pushBusy ? 'Updating…' : 'Stop alerts on this device'}
+              </button>
+            )}
+            <button type="button" className="btn btn-outline" onClick={test} disabled={pushBusy || !pushStatus?.devices}>
+              <Icon name="send" size={15} /> Send test notification
+            </button>
+          </div>
+          {pushStatus?.last_error && <p className="small muted">Last delivery problem: {pushStatus.last_error}</p>}
+        </div>
+      </div>
 
       <form className="panel" onSubmit={changePassword}>
         <div className="panel-head">
