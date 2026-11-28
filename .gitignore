@@ -1,0 +1,14 @@
+node_modules/
+dist/
+coverage/
+
+# Runtime SQLite database (created and seeded automatically on start)
+data/*.sqlite
+data/*.sqlite-journal
+data/*.sqlite-wal
+data/*.sqlite-shm
+
+# Local environment files and logs
+.env
+.env.*
+*.log
