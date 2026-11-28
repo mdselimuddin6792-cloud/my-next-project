@@ -60,6 +60,7 @@ function applyTheme(settings) {
   root.style.setProperty('--ink', text);
   root.style.setProperty('--ink-soft', adjust(text, 1.9) || text);
   root.style.setProperty('--is-dark', settings.theme_preset === 'dark' ? '1' : '0');
+  root.dataset.theme = settings.theme_preset || 'orange';
 
   document.title = settings.business_name || 'MY FOOD';
   const icon = document.getElementById('app-favicon');

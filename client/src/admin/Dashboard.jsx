@@ -69,6 +69,16 @@ export default function Dashboard() {
           <div className="value">{money(stats.total_revenue)}</div>
           <div className="tiny muted">{stats.total_orders} orders all time</div>
         </div>
+        <div className="stat-card">
+          <div className="label">Paid</div>
+          <div className="value paid-text">{money(stats.payments?.paid_amount)}</div>
+          <div className="tiny muted">{stats.payments?.paid_orders || 0} orders paid</div>
+        </div>
+        <div className="stat-card">
+          <div className="label">Unpaid</div>
+          <div className="value unpaid-text">{stats.payments?.unpaid_orders || 0}</div>
+          <div className="tiny muted">{stats.payments?.cash_pending || 0} cash on delivery</div>
+        </div>
       </div>
 
       <div className="panel">

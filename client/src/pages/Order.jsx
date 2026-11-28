@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import Icon from '../components/Icon.jsx';
 import { api } from '../api.js';
-import { useSettings, money, STATUS_META, STATUS_SEQUENCE, formatTime, timeAgo } from '../settings.jsx';
+import { useSettings, money, PAYMENT_META, STATUS_META, STATUS_SEQUENCE, formatTime, timeAgo } from '../settings.jsx';
 import BottomNav from '../components/BottomNav.jsx';
 import MapPicker from '../components/MapPicker.jsx';
 
@@ -35,6 +35,10 @@ export default function Order() {
   const [loading, setLoading] = useState(!initialOrder);
   const [error, setError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+  const [payNotice, setPayNotice] = useState('');
+  const [payBusy, setPayBusy] = useState(false);
+  const sessionId = searchParams.get('session_id');
+  const paymentFlag = searchParams.get('payment');
 
   const fetchOrder = useCallback(
     async (value, quiet = false) => {
@@ -78,6 +82,36 @@ export default function Order() {
     return () => window.clearInterval(timer);
   }, [orderNumber, phone, fetchOrder]);
 
+  // Returning from the card gateway: the server asks Stripe whether the money
+  // was actually taken, so PAID is only ever shown for a confirmed charge.
+  useEffect(() => {
+    if (!orderNumber) return undefined;
+    if (paymentFlag === 'cancelled') {
+      setPayNotice('Card payment was cancelled. You can try again or choose cash on delivery.');
+      return undefined;
+    }
+    if (!sessionId) return undefined;
+    let alive = true;
+    setPayNotice('Confirming your card payment…');
+    api
+      .get(`/api/payments/verify?session_id=${encodeURIComponent(sessionId)}&order_number=${encodeURIComponent(orderNumber)}`)
+      .then((data) => {
+        if (!alive) return;
+        if (data.order) setOrder(data.order);
+        setPayNotice(
+          data.paid
+            ? 'Card payment confirmed. Thank you!'
+            : 'Your bank is still confirming the payment. This page updates automatically.',
+        );
+      })
+      .catch((err) => {
+        if (alive) setPayNotice(err.message || 'Could not confirm the card payment yet.');
+      });
+    return () => {
+      alive = false;
+    };
+  }, [orderNumber, sessionId, paymentFlag]);
+
   const submitPhone = (event) => {
     event.preventDefault();
     const digits = phoneInput.replace(/\D/g, '');
@@ -96,11 +130,32 @@ export default function Order() {
     const events = order.timeline || [];
     return STATUS_SEQUENCE.map((status) => {
       const event = events.find((row) => row.status === status);
-      return { status, at: event?.at || null, label: STATUS_META[status]?.label || status };
+      return { status, at: event?.at || event?.created_at || null, label: STATUS_META[status]?.label || status };
     });
   }, [order]);
 
   const currentIndex = order ? STATUS_SEQUENCE.indexOf(order.status) : -1;
+
+  const payNow = async () => {
+    if (!order || payBusy) return;
+    setPayBusy(true);
+    setPayNotice('');
+    try {
+      const data = await api.post('/api/payments/checkout', {
+        order_number: order.order_number,
+        phone: order.customer_phone,
+      });
+      if (data.checkout_url) {
+        window.location.assign(data.checkout_url);
+        return;
+      }
+      setPayNotice('Could not start the card payment. Please try again.');
+    } catch (err) {
+      setPayNotice(err.message || 'Could not start the card payment.');
+    } finally {
+      setPayBusy(false);
+    }
+  };
 
   if (needsPhone) {
     return (
@@ -273,6 +328,42 @@ export default function Order() {
             <div className="summary-row"><span>Subtotal</span><span>{money(order.subtotal)} OMR</span></div>
             <div className="summary-row"><span>Delivery fee</span><span>{money(order.delivery_fee)} OMR</span></div>
             <div className="summary-row total"><span>Total</span><span>{money(order.total)} OMR</span></div>
+          </div>
+        </section>
+
+        <section className="section">
+          <div className="section-head">
+            <h2>Payment</h2>
+            <span className={`pay-pill ${order.paid ? 'paid' : 'unpaid'}`}>{order.paid ? 'Paid' : 'Unpaid'}</span>
+          </div>
+          <div className="card">
+            <div className="pay-summary">
+              <span className="pay-icon">
+                <Icon name={order.payment_method === 'CARD' ? 'card' : 'cash'} size={18} />
+              </span>
+              <div>
+                <strong>{PAYMENT_META[order.payment_method]?.label || 'Cash on Delivery'}</strong>
+                <div className="tiny muted">
+                  {order.paid
+                    ? 'Payment received — thank you'
+                    : order.payment_method === 'CARD'
+                      ? 'Card payment not completed yet'
+                      : `Pay ${money(order.total)} OMR in cash when your order arrives`}
+                </div>
+              </div>
+              <strong className="pay-amount">{money(order.total)} OMR</strong>
+            </div>
+            {payNotice ? (
+              <div className="notice" style={{ marginTop: 10 }}>
+                <Icon name="info" size={15} />
+                <span>{payNotice}</span>
+              </div>
+            ) : null}
+            {!order.paid && order.payment_method === 'CARD' && !cancelled ? (
+              <button type="button" className="btn btn-primary btn-block" style={{ marginTop: 12 }} onClick={payNow} disabled={payBusy}>
+                <Icon name="card" size={16} /> {payBusy ? 'Opening secure payment…' : 'Pay now by card'}
+              </button>
+            ) : null}
           </div>
         </section>
 
