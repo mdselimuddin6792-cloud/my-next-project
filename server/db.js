@@ -48,8 +48,16 @@ CREATE TABLE IF NOT EXISTS business_settings (
   delivery_fee_baisa INTEGER NOT NULL DEFAULT 500,
   min_order_baisa INTEGER NOT NULL DEFAULT 0,
   is_open INTEGER NOT NULL DEFAULT 1,
-  primary_color TEXT NOT NULL DEFAULT '#0E5C4A',
-  accent_color TEXT NOT NULL DEFAULT '#E8A33D',
+  primary_color TEXT NOT NULL DEFAULT '#FF6A13',
+  accent_color TEXT NOT NULL DEFAULT '#FF9F1C',
+  secondary_color TEXT NOT NULL DEFAULT '#FFB703',
+  background_color TEXT NOT NULL DEFAULT '#FFF8F3',
+  button_color TEXT NOT NULL DEFAULT '#FF6A13',
+  text_color TEXT NOT NULL DEFAULT '#241A12',
+  theme_preset TEXT NOT NULL DEFAULT 'orange',
+  alarm_sound TEXT NOT NULL DEFAULT 'alarm',
+  alarm_volume REAL NOT NULL DEFAULT 0.85,
+  alarm_max_seconds INTEGER NOT NULL DEFAULT 300,
   address TEXT,
   updated_at TEXT NOT NULL
 );
@@ -121,6 +129,10 @@ CREATE TABLE IF NOT EXISTS orders (
   delivery_longitude REAL,
   customer_token TEXT,
   acknowledged_at TEXT,
+  payment_method TEXT NOT NULL DEFAULT 'CASH',
+  payment_status TEXT NOT NULL DEFAULT 'UNPAID',
+  payment_reference TEXT,
+  paid_at TEXT,
   notes TEXT,
   admin_notes TEXT,
   subtotal_baisa INTEGER NOT NULL,
@@ -155,6 +167,29 @@ CREATE TABLE IF NOT EXISTS uploads (
   created_at TEXT NOT NULL
 );
 
+/* Admin devices registered for background order alerts (Web Push).
+   The subscription is tied to the device, not to a dashboard session, so an
+   admin who is logged out still receives new-order notifications. */
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  endpoint TEXT NOT NULL UNIQUE,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  device_label TEXT,
+  admin_id INTEGER REFERENCES admins(id) ON DELETE SET NULL,
+  user_agent TEXT,
+  created_at TEXT NOT NULL,
+  last_seen_at TEXT,
+  failure_count INTEGER NOT NULL DEFAULT 0
+);
+
+/* Server-side secrets that must survive restarts (VAPID key pair). */
+CREATE TABLE IF NOT EXISTS app_secrets (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_food_restaurant ON food_items(restaurant_id);
 CREATE INDEX IF NOT EXISTS idx_food_category ON food_items(category_id);
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
@@ -182,19 +217,39 @@ export async function initDb(options = {}) {
  * Adds columns introduced after the first release so existing databases keep
  * working (map location + device session + admin acknowledgement).
  */
+function addColumns(table, additions) {
+  const existing = new Set(all(`PRAGMA table_info(${table})`).map((row) => row.name));
+  for (const [name, definition] of additions) {
+    if (!existing.has(name)) db.run(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
+  }
+}
+
 function migrate() {
-  const existing = new Set(all('PRAGMA table_info(orders)').map((row) => row.name));
-  const additions = [
+  addColumns('orders', [
     ['delivery_latitude', 'REAL'],
     ['delivery_longitude', 'REAL'],
     ['customer_token', 'TEXT'],
     ['acknowledged_at', 'TEXT'],
-  ];
-  for (const [name, type] of additions) {
-    if (!existing.has(name)) db.run(`ALTER TABLE orders ADD COLUMN ${name} ${type}`);
-  }
+    ['payment_method', "TEXT NOT NULL DEFAULT 'CASH'"],
+    ['payment_status', "TEXT NOT NULL DEFAULT 'UNPAID'"],
+    ['payment_reference', 'TEXT'],
+    ['paid_at', 'TEXT'],
+  ]);
+  addColumns('business_settings', [
+    ['secondary_color', "TEXT NOT NULL DEFAULT '#FFB703'"],
+    ['background_color', "TEXT NOT NULL DEFAULT '#FFF8F3'"],
+    ['button_color', "TEXT NOT NULL DEFAULT '#FF6A13'"],
+    ['text_color', "TEXT NOT NULL DEFAULT '#241A12'"],
+    ['theme_preset', "TEXT NOT NULL DEFAULT 'orange'"],
+    ['alarm_sound', "TEXT NOT NULL DEFAULT 'alarm'"],
+    ['alarm_volume', 'REAL NOT NULL DEFAULT 0.85'],
+    ['alarm_max_seconds', 'INTEGER NOT NULL DEFAULT 300'],
+  ]);
+  // Move untouched installs to the orange identity requested by the owner.
+  db.run("UPDATE business_settings SET primary_color = '#FF6A13', accent_color = '#FF9F1C' WHERE primary_color = '#0E5C4A' AND accent_color = '#E8A33D'");
   db.run('CREATE INDEX IF NOT EXISTS idx_orders_customer_token ON orders(customer_token)');
   db.run('CREATE INDEX IF NOT EXISTS idx_orders_acknowledged ON orders(acknowledged_at)');
+  db.run('CREATE INDEX IF NOT EXISTS idx_orders_payment ON orders(payment_status)');
 }
 
 export function isReady() {
