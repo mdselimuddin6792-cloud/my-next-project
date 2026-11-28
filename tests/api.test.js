@@ -360,3 +360,136 @@ test('dashboard stats reflect real orders', async () => {
   assert.equal(stats.data.counts.restaurants, 4);
   assert.ok(stats.data.status_counts.DELIVERED >= 1);
 });
+
+/* ------------------------------------------------------------------ */
+/* Flow B: delivery location + Flow C: My Orders without a number      */
+/* ------------------------------------------------------------------ */
+
+test('the delivery map location is stored and My Orders belongs to the device only', async () => {
+  const placed = await anon('POST', '/api/orders', {
+    restaurant_id: state.restaurantId,
+    items: [{ food_item_id: state.burger.id, quantity: 1 }],
+    customer_name: 'Huda',
+    customer_phone: '92223344',
+    delivery_address: 'Way 3031, Al Mouj, Muscat',
+    delivery_latitude: 23.6221,
+    delivery_longitude: 58.2731,
+    notes: 'Ring the bell twice',
+  });
+  assert.equal(placed.status, 201);
+  assert.equal(placed.data.order.delivery_latitude, 23.6221);
+  assert.equal(placed.data.order.delivery_longitude, 58.2731);
+  state.locationOrder = placed.data.order;
+
+  const setCookie = placed.headers.get('set-cookie') || '';
+  assert.match(setCookie, /mf_customer=/);
+  assert.match(setCookie, /HttpOnly/);
+  const device = setCookie.split(';')[0];
+
+  // A second order from the same device, this time without a map pin.
+  const second = await json(
+    'POST',
+    '/api/orders',
+    {
+      restaurant_id: state.restaurantId,
+      items: [{ food_item_id: state.burger.id, quantity: 2 }],
+      customer_name: 'Huda',
+      customer_phone: '92223344',
+      delivery_address: 'Way 3031, Al Mouj, Muscat',
+    },
+    { Cookie: device },
+  );
+  assert.equal(second.status, 201);
+  assert.equal(second.data.order.delivery_latitude, null);
+
+  const mine = await json('GET', '/api/my/orders', undefined, { Cookie: device });
+  assert.equal(mine.status, 200);
+  assert.equal(mine.data.orders.length, 2);
+  // Newest first.
+  assert.equal(mine.data.orders[0].order_number, second.data.order.order_number);
+  assert.equal(mine.data.orders[1].order_number, placed.data.order.order_number);
+  assert.equal(mine.data.orders[1].delivery_latitude, 23.6221);
+  assert.ok(mine.data.orders[1].items.length >= 1);
+
+  const detail = await json('GET', `/api/my/orders/${placed.data.order.order_number}`, undefined, { Cookie: device });
+  assert.equal(detail.status, 200);
+  assert.equal(detail.data.order.delivery_latitude, 23.6221);
+  assert.equal(detail.data.order.customer_phone, '92223344');
+
+  // A different device must never see those orders.
+  const other = await json('GET', '/api/my/orders', undefined, { Cookie: 'mf_customer=' + 'a'.repeat(64) });
+  assert.equal(other.data.orders.length, 0);
+  const otherDetail = await json('GET', `/api/my/orders/${placed.data.order.order_number}`, undefined, {
+    Cookie: 'mf_customer=' + 'a'.repeat(64),
+  });
+  assert.equal(otherDetail.status, 404);
+  // No device session at all.
+  const anonymous = await json('GET', '/api/my/orders');
+  assert.equal(anonymous.data.orders.length, 0);
+});
+
+test('invalid delivery coordinates are rejected', async () => {
+  const base = {
+    restaurant_id: state.restaurantId,
+    items: [{ food_item_id: state.burger.id, quantity: 1 }],
+    customer_name: 'Salim',
+    customer_phone: '95556677',
+    delivery_address: 'Al Khuwair, Muscat',
+  };
+  const outOfRange = await anon('POST', '/api/orders', { ...base, delivery_latitude: 123, delivery_longitude: 58 });
+  assert.equal(outOfRange.status, 400);
+
+  const halfPin = await anon('POST', '/api/orders', { ...base, delivery_latitude: 23.5 });
+  assert.equal(halfPin.status, 400);
+});
+
+/* ------------------------------------------------------------------ */
+/* Flow A: real-time admin notification + acknowledgement              */
+/* ------------------------------------------------------------------ */
+
+test('new orders stay unacknowledged until the admin opens them', async () => {
+  const id = state.locationOrder.id;
+
+  const pending = await admin('GET', '/api/admin/orders?status=NEW&unacknowledged=1');
+  assert.equal(pending.status, 200);
+  const entry = pending.data.orders.find((row) => row.id === id);
+  assert.ok(entry, 'the new order must be waiting for the admin');
+  assert.equal(entry.acknowledged, false);
+  // The admin panel also sees the customer's map pin.
+  assert.equal(entry.delivery_latitude, 23.6221);
+
+  const ack = await admin('POST', `/api/admin/orders/${id}/acknowledge`, {});
+  assert.equal(ack.status, 200);
+  assert.equal(ack.data.order.acknowledged, true);
+
+  const after = await admin('GET', '/api/admin/orders?status=NEW&unacknowledged=1');
+  assert.ok(!after.data.orders.some((row) => row.id === id), 'an acknowledged order must not ring again');
+
+  // Opening the same order twice is harmless.
+  const again = await admin('POST', `/api/admin/orders/${id}/acknowledge`, {});
+  assert.equal(again.status, 200);
+  assert.equal(again.data.order.acknowledged, true);
+
+  // Changing the status also counts as acknowledging it.
+  const moved = await admin('PATCH', `/api/admin/orders/${id}`, { status: 'ACCEPTED' });
+  assert.equal(moved.status, 200);
+  assert.equal(moved.data.order.acknowledged, true);
+  assert.equal(moved.data.order.status, 'ACCEPTED');
+});
+
+test('acknowledging an order requires an admin session', async () => {
+  const denied = await anon('POST', `/api/admin/orders/${state.locationOrder.id}/acknowledge`, {});
+  assert.equal(denied.status, 401);
+  const stream = await anon('GET', '/api/admin/events');
+  assert.equal(stream.status, 401);
+});
+
+test('reverse geocoding answers with an address or a null fallback', async () => {
+  const reversed = await anon('GET', '/api/geo/reverse?lat=23.588&lon=58.3829');
+  assert.equal(reversed.status, 200);
+  assert.ok('address' in reversed.data);
+  assert.ok(reversed.data.address === null || typeof reversed.data.address === 'string');
+
+  const bad = await anon('GET', '/api/geo/reverse?lat=abc&lon=58');
+  assert.equal(bad.status, 400);
+});
