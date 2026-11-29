@@ -3,16 +3,18 @@ import { Link } from 'react-router-dom';
 import Icon from '../components/Icon.jsx';
 import BottomNav from '../components/BottomNav.jsx';
 import { api } from '../api.js';
+import { useLiveEvents } from '../live.js';
 import { money, STATUS_META, timeAgo } from '../settings.jsx';
 
-const LIVE_REFRESH_MS = 15000;
+const SAFETY_REFRESH_MS = 60000;
 
 /**
  * My Orders — the device's own orders, loaded automatically.
  *
  * The server identifies the customer with the device session cookie set when
  * the order was placed, so no order number or phone number is required and a
- * customer can never see another customer's orders.
+ * customer can never see another customer's orders. Status changes are pushed
+ * live, so the list updates the moment the admin accepts or moves the order.
  */
 export default function Orders() {
   const [orders, setOrders] = useState(null);
@@ -30,7 +32,7 @@ export default function Orders() {
 
   useEffect(() => {
     load(false);
-    const timer = window.setInterval(() => load(true), LIVE_REFRESH_MS);
+    const timer = window.setInterval(() => load(true), SAFETY_REFRESH_MS);
     const onVisible = () => {
       if (document.visibilityState === 'visible') load(true);
     };
@@ -42,6 +44,10 @@ export default function Orders() {
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [load]);
+
+  useLiveEvents((event) => {
+    if (event.type === 'order.updated' || event.type === 'reconnect') load(true);
+  });
 
   return (
     <div className="app">
@@ -106,7 +112,7 @@ export default function Orders() {
               </Link>
             ))}
             <p className="tiny muted" style={{ textAlign: 'center' }}>
-              Statuses update automatically. Tap an order for the full timeline.
+              Statuses update live. Tap an order for the full timeline.
             </p>
           </div>
         )}

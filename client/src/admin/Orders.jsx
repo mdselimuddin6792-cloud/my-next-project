@@ -1,50 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import Icon from '../components/Icon.jsx';
 import { api } from '../api.js';
-import { copyText, formatDateTime, money, PAYMENT_META, STATUS_META, timeAgo } from '../settings.jsx';
+import { copyText, money, PAYMENT_META, STATUS_META, timeAgo } from '../settings.jsx';
 import { Spinner, StatusBadge, useToast } from '../components/ui.jsx';
+import { useAdminLiveEvents } from '../live.js';
+import OrderDetail from './OrderDetail.jsx';
+import { orderSummary } from './orderTools.js';
 
 const FILTERS = ['ALL', ...Object.keys(STATUS_META)];
-
-function waNumber(phone) {
-  const digits = String(phone || '').replace(/\D/g, '');
-  if (!digits) return '';
-  if (digits.startsWith('968')) return digits;
-  if (digits.length === 8) return `968${digits}`;
-  return digits;
-}
-
-/** One tap gives the rider/kitchen everything they need, ready to paste. */
-function orderSummary(order) {
-  const gps =
-    order.delivery_latitude != null && order.delivery_longitude != null
-      ? `${Number(order.delivery_latitude).toFixed(5)}, ${Number(order.delivery_longitude).toFixed(5)}`
-      : '';
-  const lines = [
-    `Order ${order.order_number}`,
-    `Status: ${order.status_label || STATUS_META[order.status]?.label || order.status}`,
-    `Payment: ${PAYMENT_META[order.payment_method]?.label || 'Cash on Delivery'} (${order.paid ? 'PAID' : 'UNPAID'})`,
-    `Customer: ${order.customer_name}`,
-    `Phone: ${order.customer_phone}`,
-    `Address: ${order.delivery_address}`,
-    gps ? `GPS: ${gps}` : '',
-    order.restaurant_name ? `Restaurant: ${order.restaurant_name}` : '',
-    '',
-    'Items:',
-    ...(order.items || []).map(
-      (item) =>
-        `- ${item.quantity}x ${item.name} · ${money(item.unit_price ?? item.price)} OMR each · ${money(item.line_total)} OMR`,
-    ),
-    '',
-    `Subtotal: ${money(order.subtotal)} OMR`,
-    `Delivery fee: ${money(order.delivery_fee)} OMR`,
-    `Total: ${money(order.total)} OMR`,
-    order.notes ? `Customer note: ${order.notes}` : '',
-    order.admin_notes ? `Note: ${order.admin_notes}` : '',
-  ];
-  return lines.filter((line) => line !== '').join('\n');
-}
 
 export default function Orders() {
   const [params] = useSearchParams();
@@ -52,9 +16,9 @@ export default function Orders() {
   const [filter, setFilter] = useState(() => params.get('status') || 'ALL');
   const [query, setQuery] = useState(() => params.get('q') || '');
   const [orders, setOrders] = useState(null);
-  const [openId, setOpenId] = useState(() => Number(params.get('open')) || null);
-  const [notes, setNotes] = useState({});
+  const [detail, setDetail] = useState(null);
   const [busyId, setBusyId] = useState(null);
+  const autoOpened = useRef(false);
 
   const load = useCallback(
     async (silent = true) => {
@@ -77,9 +41,10 @@ export default function Orders() {
     const kick = window.setTimeout(() => {
       if (!cancelled) load(false);
     }, query ? 320 : 0);
+    // The live stream does the real-time work; this is only a slow safety net.
     const poll = window.setInterval(() => {
       if (!cancelled) load(true);
-    }, 20000);
+    }, 60000);
     return () => {
       cancelled = true;
       window.clearTimeout(kick);
@@ -87,26 +52,36 @@ export default function Orders() {
     };
   }, [load, query]);
 
-  const changeStatus = async (order, status) => {
-    if (status === 'CANCELLED' && !window.confirm(`Cancel order ${order.order_number}? The customer will see it as cancelled.`)) {
-      return;
-    }
-    setBusyId(order.id);
-    try {
-      const data = await api.patch(`/api/admin/orders/${order.id}`, { status });
-      const updated = data.order;
+  const mergeOrder = useCallback(
+    (updated) => {
       setOrders((prev) =>
         (prev || [])
           .map((row) => (row.id === updated.id ? updated : row))
           .filter((row) => filter === 'ALL' || row.status === filter),
       );
-      push(`${order.order_number} → ${STATUS_META[status]?.label || status}`, 'success');
-    } catch (error) {
-      push(error.message || 'Could not update the order.', 'error');
-    } finally {
-      setBusyId(null);
+      setDetail((prev) => (prev && prev.id === updated.id ? updated : prev));
+    },
+    [filter],
+  );
+
+  // New orders and status changes arrive instantly, so the list is always current.
+  useAdminLiveEvents((event) => {
+    if (event.type === 'reconnect') {
+      load(true);
+      return;
     }
-  };
+    if (event.type !== 'order.created' && event.type !== 'order.updated') return;
+    const updated = event.payload?.order;
+    if (!updated) {
+      load(true);
+      return;
+    }
+    if (event.type === 'order.updated') {
+      mergeOrder(updated);
+      return;
+    }
+    load(true);
+  });
 
   /* Opening an order is the acknowledgement: the alarm stops for good. */
   const acknowledge = async (order) => {
@@ -119,37 +94,43 @@ export default function Orders() {
     }
   };
 
+  const openDetail = (order) => {
+    setDetail(order);
+    acknowledge(order);
+  };
+
+  // Dashboard cards link straight to one order: /admin/orders?open=12
+  useEffect(() => {
+    if (autoOpened.current || !orders) return;
+    const openParam = Number(params.get('open'));
+    if (!openParam) return;
+    const match = orders.find((row) => row.id === openParam);
+    if (match) {
+      autoOpened.current = true;
+      setDetail(match);
+      acknowledge(match);
+    }
+  }, [orders, params]);
+
+  const changeStatus = async (order, status) => {
+    if (status === 'CANCELLED' && !window.confirm(`Cancel order ${order.order_number}? The customer will see it as cancelled.`)) {
+      return;
+    }
+    setBusyId(order.id);
+    try {
+      const data = await api.patch(`/api/admin/orders/${order.id}`, { status });
+      mergeOrder(data.order);
+      push(`${order.order_number} → ${STATUS_META[status]?.label || status}`, 'success');
+    } catch (error) {
+      push(error.message || 'Could not update the order.', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const copy = async (label, value) => {
     const ok = await copyText(value);
     push(ok ? `${label} copied.` : `Could not copy the ${label.toLowerCase()}.`, ok ? 'success' : 'error');
-  };
-
-  const togglePaid = async (order) => {
-    const next = order.paid ? 'UNPAID' : 'PAID';
-    setBusyId(order.id);
-    try {
-      const data = await api.patch(`/api/admin/orders/${order.id}`, { payment_status: next });
-      setOrders((prev) => (prev || []).map((row) => (row.id === order.id ? data.order : row)));
-      push(next === 'PAID' ? `${order.order_number} marked paid.` : `${order.order_number} marked unpaid.`, 'success');
-    } catch (error) {
-      push(error.message || 'Could not update the payment status.', 'error');
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const saveNote = async (order) => {
-    const value = notes[order.id] ?? order.admin_notes ?? '';
-    setBusyId(order.id);
-    try {
-      const data = await api.patch(`/api/admin/orders/${order.id}`, { admin_notes: value });
-      setOrders((prev) => (prev || []).map((row) => (row.id === order.id ? data.order : row)));
-      push('Note saved.', 'success');
-    } catch (error) {
-      push(error.message || 'Could not save the note.', 'error');
-    } finally {
-      setBusyId(null);
-    }
   };
 
   return (
@@ -198,25 +179,10 @@ export default function Orders() {
       ) : (
         <div className="order-list">
           {orders.map((order) => {
-            const open = openId === order.id;
-            const nextMain = (order.next_statuses || []).find((status) => status !== 'CANCELLED');
-            const canCancel = (order.next_statuses || []).includes('CANCELLED');
             const busy = busyId === order.id;
             return (
               <article className={`order-card ${order.status}`} key={order.id}>
-                <button
-                  type="button"
-                  className="order-head"
-                  onClick={() => {
-                    if (open) {
-                      setOpenId(null);
-                      return;
-                    }
-                    setOpenId(order.id);
-                    acknowledge(order);
-                  }}
-                  aria-expanded={open}
-                >
+                <button type="button" className="order-head" onClick={() => openDetail(order)}>
                   <div className="grow">
                     <div className="row-between">
                       <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -232,201 +198,37 @@ export default function Orders() {
                       <span className={`pay-pill ${order.paid ? 'paid' : 'unpaid'}`}>
                         {order.paid ? 'Paid' : 'Unpaid'} · {PAYMENT_META[order.payment_method]?.short || 'Cash'}
                       </span>
+                      {order.delivery_latitude != null ? <span className="tiny muted">· GPS pin</span> : null}
                     </div>
                   </div>
-                  <span className="tiny muted">{open ? 'Hide' : 'Details'}</span>
+                  <span className="tiny muted">Open</span>
                 </button>
 
-                {open ? (
-                  <div className="order-body">
-                    <div className="row-actions">
-                      <a className="btn btn-sm btn-soft" href={`tel:${order.customer_phone}`}>
-                        <Icon name="phone" size={14} /> Call customer
-                      </a>
-                      <a
-                        className="btn btn-sm btn-soft"
-                        href={`https://wa.me/${waNumber(order.customer_phone)}`}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        <Icon name="whatsapp" size={14} /> WhatsApp
-                      </a>
-                      <a
-                        className="btn btn-sm btn-ghost"
-                        href={
-                          order.delivery_latitude != null && order.delivery_longitude != null
-                            ? `https://www.google.com/maps/search/?api=1&query=${order.delivery_latitude},${order.delivery_longitude}`
-                            : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(order.delivery_address)}`
-                        }
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        <Icon name="location" size={14} /> {order.delivery_latitude != null ? 'Open GPS pin' : 'Open map'}
-                      </a>
-                      <button type="button" className="btn btn-sm btn-ghost" onClick={() => copy('Phone', order.customer_phone)}>
-                        <Icon name="copy" size={14} /> Copy phone
-                      </button>
-                      <button type="button" className="btn btn-sm btn-ghost" onClick={() => copy('Address', order.delivery_address)}>
-                        <Icon name="copy" size={14} /> Copy address
-                      </button>
-                    </div>
-
-                    <button type="button" className="btn btn-copy" onClick={() => copy('Order', orderSummary(order))}>
-                      <Icon name="copy" size={16} /> Copy complete order
+                <div className="row-actions" style={{ padding: '0 12px 12px' }}>
+                  {order.status === 'NEW' ? (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      disabled={busy}
+                      onClick={() => changeStatus(order, 'ACCEPTED')}
+                    >
+                      <Icon name="check" size={14} /> Accept
                     </button>
-
-                    <div className="kv">
-                      <div>
-                        <span>Customer</span>
-                        <strong>{order.customer_name}</strong>
-                      </div>
-                      <div>
-                        <span>Phone</span>
-                        <strong className="mono-num">{order.customer_phone}</strong>
-                      </div>
-                      <div>
-                        <span>Address</span>
-                        <strong>{order.delivery_address}</strong>
-                      </div>
-                      {order.delivery_latitude != null && order.delivery_longitude != null ? (
-                        <div>
-                          <span>GPS pin</span>
-                          <strong className="mono-num">
-                            {Number(order.delivery_latitude).toFixed(5)}, {Number(order.delivery_longitude).toFixed(5)}
-                          </strong>
-                        </div>
-                      ) : null}
-                      <div>
-                        <span>Order ID</span>
-                        <strong className="mono-num">{order.order_number}</strong>
-                      </div>
-                      <div>
-                        <span>Payment method</span>
-                        <strong>{PAYMENT_META[order.payment_method]?.label || 'Cash on Delivery'}</strong>
-                      </div>
-                      <div>
-                        <span>Payment status</span>
-                        <strong className={order.paid ? 'paid-text' : 'unpaid-text'}>{order.paid ? 'Paid' : 'Unpaid'}</strong>
-                      </div>
-                      <div>
-                        <span>Placed</span>
-                        <strong>{formatDateTime(order.created_at)}</strong>
-                      </div>
-                      {order.restaurant_name ? (
-                        <div>
-                          <span>Restaurant</span>
-                          <strong>{order.restaurant_name}</strong>
-                        </div>
-                      ) : null}
-                    </div>
-
-                    {order.notes ? (
-                      <div className="notice">
-                        <Icon name="info" size={15} /> <span>Customer note: {order.notes}</span>
-                      </div>
-                    ) : null}
-
-                    <div className="item-lines">
-                      {(order.items || []).map((item) => (
-                        <div className="item-line" key={item.id}>
-                          <span className="qty">{item.quantity}×</span>
-                          <span className="grow">{item.name}</span>
-                          <span className="mono-num">{money(item.line_total)}</span>
-                        </div>
-                      ))}
-                    </div>
-
-                    <div className="totals">
-                      <div>
-                        <span>Subtotal</span>
-                        <span className="mono-num">{money(order.subtotal)} OMR</span>
-                      </div>
-                      <div>
-                        <span>Delivery</span>
-                        <span className="mono-num">{money(order.delivery_fee)} OMR</span>
-                      </div>
-                      <div className="grand">
-                        <span>Total</span>
-                        <span className="mono-num">{money(order.total)} OMR</span>
-                      </div>
-                    </div>
-
-                    <div className="row-actions">
-                      {nextMain ? (
-                        <button
-                          type="button"
-                          className="btn btn-primary"
-                          disabled={busy}
-                          onClick={() => changeStatus(order, nextMain)}
-                        >
-                          <Icon name="check" size={15} />
-                          {order.status === 'NEW' ? 'Accept order' : `Mark ${STATUS_META[nextMain].label}`}
-                        </button>
-                      ) : null}
-                      {canCancel ? (
-                        <button
-                          type="button"
-                          className="btn btn-danger-soft"
-                          disabled={busy}
-                          onClick={() => changeStatus(order, 'CANCELLED')}
-                        >
-                          <Icon name="close" size={15} /> {order.status === 'NEW' ? 'Reject' : 'Cancel'}
-                        </button>
-                      ) : null}
-                      {!nextMain && !canCancel ? <span className="small muted">This order is closed.</span> : null}
-                      <button
-                        type="button"
-                        className={`btn btn-sm ${order.paid ? 'btn-ghost' : 'btn-soft'}`}
-                        disabled={busy}
-                        onClick={() => togglePaid(order)}
-                      >
-                        <Icon name={order.paid ? 'close' : 'check'} size={14} />
-                        {order.paid ? 'Mark unpaid' : 'Mark as paid'}
-                      </button>
-                    </div>
-
-                    <div className="field">
-                      <label htmlFor={`note-${order.id}`}>Admin note (visible to the customer)</label>
-                      <textarea
-                        id={`note-${order.id}`}
-                        className="textarea"
-                        rows={2}
-                        value={notes[order.id] ?? order.admin_notes ?? ''}
-                        onChange={(event) => setNotes((prev) => ({ ...prev, [order.id]: event.target.value }))}
-                        placeholder="e.g. Rider is on the way, 15 minutes"
-                      />
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-outline"
-                        style={{ alignSelf: 'flex-start' }}
-                        disabled={busy}
-                        onClick={() => saveNote(order)}
-                      >
-                        Save note
-                      </button>
-                    </div>
-
-                    {order.timeline?.length ? (
-                      <div className="timeline-mini">
-                        {order.timeline.map((event, index) => (
-                          <div className="timeline-mini-row" key={`${event.status}-${index}`}>
-                            <span className="dot" />
-                            <span className="grow">
-                              {event.label}
-                              {event.note ? <span className="muted"> · {event.note}</span> : null}
-                            </span>
-                            <span className="tiny muted">{timeAgo(event.created_at)}</span>
-                          </div>
-                        ))}
-                      </div>
-                    ) : null}
-                  </div>
-                ) : null}
+                  ) : null}
+                  <button type="button" className="btn btn-sm btn-soft" onClick={() => openDetail(order)}>
+                    <Icon name="eye" size={14} /> Details
+                  </button>
+                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => copy('Order', orderSummary(order))}>
+                    <Icon name="copy" size={14} /> Copy
+                  </button>
+                </div>
               </article>
             );
           })}
         </div>
       )}
+
+      {detail ? <OrderDetail order={detail} onClose={() => setDetail(null)} onUpdated={mergeOrder} /> : null}
     </div>
   );
 }
