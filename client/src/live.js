@@ -1,90 +1,115 @@
 /**
- * One shared live connection for the customer app.
+ * Live connections for the app.
  *
- * The server pushes `order.updated` (this customer's orders) and
- * `catalog.updated` (menu, prices, branding) as soon as the admin saves
- * something, so screens update without polling or pulling to refresh.
- * EventSource reconnects on its own; a reconnect tells listeners to re-sync
- * once in case events were missed while the phone was asleep.
+ * The server pushes changes the moment they are saved, so screens update
+ * without polling:
+ *  - customer channel `/api/events` — this device's orders + public menu and
+ *    branding changes;
+ *  - admin channel `/api/admin/events` — every order event (list refresh).
+ *
+ * EventSource reconnects by itself; after a reconnect listeners re-sync once
+ * in case events were missed while the phone was asleep.
  */
 import { useEffect, useRef, useState } from 'react';
 
-const listeners = new Set();
-const EVENTS = ['order.updated', 'catalog.updated'];
+const MAX_RETRIES = 6;
 
-let source = null;
-let connected = false;
-let openedOnce = false;
+function createChannel(url) {
+  const listeners = new Set();
+  let source = null;
+  let connected = false;
+  let openedOnce = false;
+  let errors = 0;
 
-function emit(type, payload) {
-  for (const listener of [...listeners]) {
-    try {
-      listener({ type, payload });
-    } catch {
-      /* one broken listener must not stop the others */
-    }
-  }
-}
-
-function connect() {
-  if (source) return source;
-  if (typeof window === 'undefined' || !('EventSource' in window)) return null;
-  source = new EventSource('/api/events');
-
-  source.addEventListener('open', () => {
-    connected = true;
-    if (openedOnce) emit('reconnect', null);
-    openedOnce = true;
-    emit('live', { connected: true });
-  });
-
-  source.addEventListener('error', () => {
-    connected = false;
-    emit('live', { connected: false });
-  });
-
-  for (const type of EVENTS) {
-    source.addEventListener(type, (event) => {
-      let payload = null;
+  const emit = (type, payload) => {
+    for (const listener of [...listeners]) {
       try {
-        payload = JSON.parse(event.data);
+        listener({ type, payload });
       } catch {
-        payload = null;
+        /* one broken listener must not stop the others */
       }
-      emit(type, payload);
-    });
-  }
-  return source;
-}
-
-export function subscribeLive(listener) {
-  listeners.add(listener);
-  connect();
-  return () => {
-    listeners.delete(listener);
-    if (!listeners.size && source) {
-      source.close();
-      source = null;
-      connected = false;
-      openedOnce = false;
     }
   };
+
+  const connect = () => {
+    if (source) return source;
+    if (typeof window === 'undefined' || !('EventSource' in window)) return null;
+    errors = 0;
+    source = new EventSource(url);
+
+    source.addEventListener('open', () => {
+      connected = true;
+      errors = 0;
+      if (openedOnce) emit('reconnect', null);
+      openedOnce = true;
+      emit('live', { connected: true });
+    });
+
+    source.addEventListener('error', () => {
+      connected = false;
+      emit('live', { connected: false });
+      errors += 1;
+      // A rejected session retries forever otherwise; stop after a few tries.
+      if (errors > MAX_RETRIES && source) {
+        source.close();
+        source = null;
+      }
+    });
+
+    for (const type of ['order.created', 'order.updated', 'catalog.updated']) {
+      source.addEventListener(type, (event) => {
+        let payload = null;
+        try {
+          payload = JSON.parse(event.data);
+        } catch {
+          payload = null;
+        }
+        emit(type, payload);
+      });
+    }
+    return source;
+  };
+
+  const subscribe = (listener) => {
+    listeners.add(listener);
+    connect();
+    return () => {
+      listeners.delete(listener);
+      if (!listeners.size && source) {
+        source.close();
+        source = null;
+        connected = false;
+        openedOnce = false;
+      }
+    };
+  };
+
+  return { subscribe, isLive: () => connected };
 }
 
-export function isLive() {
-  return connected;
-}
+const customer = createChannel('/api/events');
+const admin = createChannel('/api/admin/events');
 
-/** Run `handler({ type, payload })` for every live event while mounted. */
+export const subscribeLive = customer.subscribe;
+export const subscribeAdminLive = admin.subscribe;
+
+/** Subscribe a component to customer live events while it is mounted. */
 export function useLiveEvents(handler) {
   const ref = useRef(handler);
   ref.current = handler;
   useEffect(() => subscribeLive((event) => ref.current(event)), []);
 }
 
-/** True while the live connection is open (used for the "Live" pill). */
+/** Subscribe a component to admin live events while it is mounted. */
+export function useAdminLiveEvents(handler) {
+  const ref = useRef(handler);
+  ref.current = handler;
+  useEffect(() => subscribeAdminLive((event) => ref.current(event)), []);
+}
+
+/** True while the customer live connection is open. */
 export function useLiveStatus() {
-  const [live, setLive] = useState(isLive);
+  const [live, setLive] = useState(customer.isLive);
   useEffect(
     () =>
       subscribeLive((event) => {
