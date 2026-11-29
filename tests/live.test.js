@@ -24,9 +24,9 @@ function cookieFrom(response) {
   return raw.map((value) => String(value).split(';')[0]).filter(Boolean).join('; ');
 }
 
-async function openStream(cookie) {
+async function openStream(cookie, endpoint = '/api/events') {
   const controller = new AbortController();
-  const response = await fetch(`${base}/api/events`, {
+  const response = await fetch(`${base}${endpoint}`, {
     headers: cookie ? { Cookie: cookie } : {},
     signal: controller.signal,
   });
@@ -111,7 +111,7 @@ after(async () => {
 });
 
 test('live order updates reach the admin panel and only the ordering device', async () => {
-  const adminStream = await openStream(adminCookie);
+  const adminStream = await openStream(adminCookie, '/api/admin/events');
 
   const placed = await post('/api/orders', {
     restaurant_id: restaurantId,
