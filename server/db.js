@@ -78,12 +78,24 @@ CREATE TABLE IF NOT EXISTS delivery_addresses (
   created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS riders (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  admin_id INTEGER REFERENCES admins(id) ON DELETE SET NULL,
+  name TEXT NOT NULL,
+  phone TEXT,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS restaurants (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
   description TEXT,
   image_url TEXT,
   cuisine TEXT,
+  address TEXT,
+  latitude REAL,
+  longitude REAL,
   is_open INTEGER NOT NULL DEFAULT 1,
   is_active INTEGER NOT NULL DEFAULT 1,
   sort_order INTEGER NOT NULL DEFAULT 0,
@@ -121,7 +133,7 @@ CREATE TABLE IF NOT EXISTS orders (
   customer_id INTEGER NOT NULL REFERENCES customers(id),
   restaurant_id INTEGER REFERENCES restaurants(id) ON DELETE SET NULL,
   restaurant_name TEXT,
-  status TEXT NOT NULL DEFAULT 'NEW' CHECK (status IN ('NEW','ACCEPTED','PREPARING','READY','OUT_FOR_DELIVERY','DELIVERED','CANCELLED')),
+  status TEXT NOT NULL DEFAULT 'NEW' CHECK (status IN ('NEW','ACCEPTED','GOING_TO_RESTAURANT','ARRIVED_AT_RESTAURANT','PICKED_UP','GOING_TO_CUSTOMER','PREPARING','READY','OUT_FOR_DELIVERY','DELIVERED','CANCELLED')),
   customer_name TEXT NOT NULL,
   customer_phone TEXT NOT NULL,
   delivery_address TEXT NOT NULL,
@@ -138,6 +150,7 @@ CREATE TABLE IF NOT EXISTS orders (
   subtotal_baisa INTEGER NOT NULL,
   delivery_fee_baisa INTEGER NOT NULL,
   total_baisa INTEGER NOT NULL,
+  rider_id INTEGER REFERENCES riders(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -224,6 +237,79 @@ function addColumns(table, additions) {
   }
 }
 
+/**
+ * The first release pinned the allowed order statuses in a CHECK constraint,
+ * and SQLite cannot alter one. Rebuild the table once (keeping every row and
+ * id) so the rider stages can be stored on existing installations too.
+ */
+function widenOrderStatuses() {
+  const sql = get("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'orders'")?.sql || '';
+  if (!sql || sql.includes('GOING_TO_RESTAURANT')) return;
+  const columns = [
+    'id',
+    'order_number',
+    'customer_id',
+    'restaurant_id',
+    'restaurant_name',
+    'status',
+    'customer_name',
+    'customer_phone',
+    'delivery_address',
+    'delivery_latitude',
+    'delivery_longitude',
+    'customer_token',
+    'acknowledged_at',
+    'payment_method',
+    'payment_status',
+    'payment_reference',
+    'paid_at',
+    'notes',
+    'admin_notes',
+    'subtotal_baisa',
+    'delivery_fee_baisa',
+    'total_baisa',
+    'rider_id',
+    'created_at',
+    'updated_at',
+  ];
+  const list = columns.join(', ');
+  db.run('PRAGMA foreign_keys = OFF');
+  try {
+    db.run(`CREATE TABLE orders_status_migration (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_number TEXT NOT NULL UNIQUE,
+      customer_id INTEGER NOT NULL REFERENCES customers(id),
+      restaurant_id INTEGER REFERENCES restaurants(id) ON DELETE SET NULL,
+      restaurant_name TEXT,
+      status TEXT NOT NULL DEFAULT 'NEW',
+      customer_name TEXT NOT NULL,
+      customer_phone TEXT NOT NULL,
+      delivery_address TEXT NOT NULL,
+      delivery_latitude REAL,
+      delivery_longitude REAL,
+      customer_token TEXT,
+      acknowledged_at TEXT,
+      payment_method TEXT NOT NULL DEFAULT 'CASH',
+      payment_status TEXT NOT NULL DEFAULT 'UNPAID',
+      payment_reference TEXT,
+      paid_at TEXT,
+      notes TEXT,
+      admin_notes TEXT,
+      subtotal_baisa INTEGER NOT NULL,
+      delivery_fee_baisa INTEGER NOT NULL,
+      total_baisa INTEGER NOT NULL,
+      rider_id INTEGER REFERENCES riders(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )`);
+    db.run(`INSERT INTO orders_status_migration (${list}) SELECT ${list} FROM orders`);
+    db.run('DROP TABLE orders');
+    db.run('ALTER TABLE orders_status_migration RENAME TO orders');
+  } finally {
+    db.run('PRAGMA foreign_keys = ON');
+  }
+}
+
 function migrate() {
   addColumns('orders', [
     ['delivery_latitude', 'REAL'],
@@ -235,6 +321,16 @@ function migrate() {
     ['payment_reference', 'TEXT'],
     ['paid_at', 'TEXT'],
   ]);
+  // Rider fields: the order carries the assigned rider (single-admin mode
+  // assigns the owner automatically) and every restaurant carries the pickup
+  // address a rider needs for navigation.
+  addColumns('orders', [['rider_id', 'INTEGER']]);
+  addColumns('restaurants', [
+    ['address', 'TEXT'],
+    ['latitude', 'REAL'],
+    ['longitude', 'REAL'],
+  ]);
+  widenOrderStatuses();
   addColumns('business_settings', [
     ['secondary_color', "TEXT NOT NULL DEFAULT '#FFB703'"],
     ['background_color', "TEXT NOT NULL DEFAULT '#FFF8F3'"],

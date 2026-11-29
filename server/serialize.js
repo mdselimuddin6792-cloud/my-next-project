@@ -105,6 +105,7 @@ export function orderOut(row, items = [], events = []) {
     customer_phone: row.customer_phone,
     restaurant_id: row.restaurant_id,
     restaurant_name: row.restaurant_name,
+    restaurant_address: row.restaurant_address || '',
     delivery_address: row.delivery_address,
     delivery_latitude:
       row.delivery_latitude === null || row.delivery_latitude === undefined ? null : Number(row.delivery_latitude),
