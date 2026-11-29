@@ -483,7 +483,22 @@ function ordersWithItems(rows) {
   return rows.map((row) => {
     const items = all('SELECT * FROM order_items WHERE order_id = ? ORDER BY id', [row.id]);
     const events = all('SELECT * FROM order_events WHERE order_id = ? ORDER BY id', [row.id]);
-    return orderOut(row, items, events);
+    // Rider screens need the pickup point and the assigned rider.
+    const restaurant = row.restaurant_id
+      ? get('SELECT name, address, latitude, longitude FROM restaurants WHERE id = ?', [row.restaurant_id])
+      : null;
+    const rider = row.rider_id ? get('SELECT name FROM riders WHERE id = ?', [row.rider_id]) : null;
+    return orderOut(
+      {
+        ...row,
+        restaurant_address: restaurant?.address || '',
+        restaurant_latitude: restaurant?.latitude ?? null,
+        restaurant_longitude: restaurant?.longitude ?? null,
+        rider_name: rider?.name || '',
+      },
+      items,
+      events,
+    );
   });
 }
 

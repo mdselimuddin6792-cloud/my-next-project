@@ -51,6 +51,9 @@ const RESTAURANTS = [
     name: 'Smash Burger Co.',
     cuisine: 'Burgers',
     description: 'Hand-pressed beef patties, toasted brioche buns and our own house sauces.',
+    address: 'Al Khuwair, Muscat',
+    latitude: 23.588,
+    longitude: 58.3829,
     is_open: 1,
     sort_order: 1,
     colors: ['#7A2E1D', '#C2552F'],
@@ -59,6 +62,9 @@ const RESTAURANTS = [
     name: 'Napoli Slice',
     cuisine: 'Pizza',
     description: 'Stone-baked pizza with a slow-fermented dough and San Marzano tomatoes.',
+    address: 'Al Mouj, Muscat',
+    latitude: 23.6221,
+    longitude: 58.2731,
     is_open: 1,
     sort_order: 2,
     colors: ['#1F5C4A', '#2E8B6B'],
@@ -67,6 +73,9 @@ const RESTAURANTS = [
     name: 'Shawarma Yard',
     cuisine: 'Arabic',
     description: 'Charcoal-grilled shawarma and mixed grills, wrapped fresh to order.',
+    address: 'Ruwi High Street, Muscat',
+    latitude: 23.5917,
+    longitude: 58.5417,
     is_open: 1,
     sort_order: 3,
     colors: ['#2C3A63', '#4A5E96'],
@@ -105,6 +114,19 @@ export function seedDatabase({ force = false } = {}) {
         `INSERT INTO admins (username, password_hash, display_name, created_at) VALUES (?, ?, ?, ?)`,
         [process.env.ADMIN_USERNAME || 'admin', hashPassword(process.env.ADMIN_PASSWORD || 'MyFood@2026'), 'Store Owner', now()],
       );
+    }
+
+    // Single admin/rider mode: the owner is the only rider. The riders table
+    // and orders.rider_id already exist so multiple riders can be enabled later.
+    const riderCount = get('SELECT COUNT(*) AS count FROM riders');
+    if (!riderCount?.count) {
+      const owner = get('SELECT id FROM admins ORDER BY id LIMIT 1');
+      run('INSERT INTO riders (admin_id, name, phone, is_active, created_at) VALUES (?, ?, ?, 1, ?)', [
+        owner?.id ?? null,
+        'Store Owner',
+        '',
+        now(),
+      ]);
     }
 
     const settings = get('SELECT id FROM business_settings WHERE id = 1');
@@ -155,13 +177,16 @@ export function seedDatabase({ force = false } = {}) {
       const restaurantIds = [];
       for (const restaurant of RESTAURANTS) {
         const result = run(
-          `INSERT INTO restaurants (name, description, image_url, cuisine, is_open, is_active, sort_order, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+          `INSERT INTO restaurants (name, description, image_url, cuisine, address, latitude, longitude, is_open, is_active, sort_order, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
           [
             restaurant.name,
             restaurant.description,
             tile(initials(restaurant.name), restaurant.cuisine.toUpperCase(), restaurant.colors[0], restaurant.colors[1]),
             restaurant.cuisine,
+            restaurant.address || '',
+            restaurant.latitude ?? null,
+            restaurant.longitude ?? null,
             restaurant.is_open,
             restaurant.sort_order,
             now(),
