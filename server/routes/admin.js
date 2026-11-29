@@ -145,7 +145,7 @@ router.get('/stats', (req, res) => {
     "SELECT COUNT(*) AS unpaid FROM orders WHERE payment_status <> 'PAID' AND status <> 'CANCELLED'",
   );
   const cashPendingRow = get(
-    "SELECT COUNT(*) AS cash_pending FROM orders WHERE payment_status <> 'PAID' AND payment_method = 'CASH' AND status IN ('NEW','ACCEPTED','PREPARING','READY','OUT_FOR_DELIVERY')",
+    "SELECT COUNT(*) AS cash_pending FROM orders WHERE payment_status <> 'PAID' AND payment_method = 'CASH' AND status IN ('NEW','ACCEPTED','GOING_TO_RESTAURANT','ARRIVED_AT_RESTAURANT','PICKED_UP','GOING_TO_CUSTOMER','PREPARING','READY','OUT_FOR_DELIVERY')",
   );
   res.json({
     status_counts: statusCounts,
@@ -155,7 +155,16 @@ router.get('/stats', (req, res) => {
       unpaid_orders: Number(unpaidRow?.unpaid || 0),
       cash_pending: Number(cashPendingRow?.cash_pending || 0),
     },
-    active_orders: statusCounts.NEW + statusCounts.ACCEPTED + statusCounts.PREPARING + statusCounts.READY + statusCounts.OUT_FOR_DELIVERY,
+    active_orders:
+      statusCounts.NEW +
+      statusCounts.ACCEPTED +
+      statusCounts.GOING_TO_RESTAURANT +
+      statusCounts.ARRIVED_AT_RESTAURANT +
+      statusCounts.PICKED_UP +
+      statusCounts.GOING_TO_CUSTOMER +
+      statusCounts.PREPARING +
+      statusCounts.READY +
+      statusCounts.OUT_FOR_DELIVERY,
     today_orders: Number(today?.orders || 0),
     today_revenue: Number(today?.revenue || 0) / 1000,
     total_orders: Number(totals?.orders || 0),
@@ -200,6 +209,24 @@ function validateRestaurant(body, { partial = false } = {}) {
     if (cuisine.length > 40) errors.push('Cuisine must be 40 characters or fewer.');
     values.cuisine = cuisine;
   }
+  // Pickup address for the rider, plus optional map coordinates.
+  if (!partial || body.address !== undefined) {
+    const address = str(body.address);
+    if (address.length > 200) errors.push('Address must be 200 characters or fewer.');
+    values.address = address;
+  }
+  if (!partial || body.latitude !== undefined || body.longitude !== undefined) {
+    const lat = body.latitude === undefined || body.latitude === null || body.latitude === '' ? null : Number(body.latitude);
+    const lng =
+      body.longitude === undefined || body.longitude === null || body.longitude === '' ? null : Number(body.longitude);
+    if (lat !== null && (!Number.isFinite(lat) || Math.abs(lat) > 90)) errors.push('Latitude must be between -90 and 90.');
+    if (lng !== null && (!Number.isFinite(lng) || Math.abs(lng) > 180)) {
+      errors.push('Longitude must be between -180 and 180.');
+    }
+    if ((lat === null) !== (lng === null)) errors.push('Latitude and longitude must be provided together.');
+    values.latitude = lat;
+    values.longitude = lng;
+  }
   if (!partial || body.is_open !== undefined) values.is_open = boolInt(body.is_open, 1);
   if (!partial || body.is_active !== undefined) values.is_active = boolInt(body.is_active, 1);
   if (!partial || body.sort_order !== undefined) values.sort_order = Number(body.sort_order) || 0;
@@ -210,13 +237,16 @@ router.post('/restaurants', sameOriginOnly, (req, res) => {
   const { errors, values } = validateRestaurant(req.body || {});
   if (errors.length) return bad(res, errors[0]);
   const id = run(
-    `INSERT INTO restaurants (name, description, image_url, cuisine, is_open, is_active, sort_order, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO restaurants (name, description, image_url, cuisine, address, latitude, longitude, is_open, is_active, sort_order, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       values.name,
       values.description,
       values.image_url,
       values.cuisine,
+      values.address,
+      values.latitude,
+      values.longitude,
       values.is_open,
       values.is_active,
       values.sort_order,
@@ -516,6 +546,12 @@ router.get('/orders', (req, res) => {
     params.push(`%${q}%`, `%${q}%`, `%${q}%`);
   }
   if (str(req.query.unacknowledged) === '1') where += ' AND acknowledged_at IS NULL';
+  // Rider views: live work, finished deliveries and the full history.
+  const scope = str(req.query.scope).toLowerCase();
+  if (scope === 'active') where += " AND status NOT IN ('DELIVERED', 'CANCELLED')";
+  if (scope === 'completed') where += " AND status = 'DELIVERED'";
+  if (scope === 'today') where += " AND date(created_at) = date('now')";
+  if (scope === 'history') where += " AND status IN ('DELIVERED', 'CANCELLED')";
   const limit = Math.min(Math.max(Number(req.query.limit) || 100, 1), 200);
   const rows = all(`SELECT * FROM orders ${where} ORDER BY id DESC LIMIT ${limit}`, params);
   res.json({ orders: ordersWithItems(rows) });
@@ -540,7 +576,7 @@ router.post('/orders/:id/acknowledge', sameOriginOnly, (req, res) => {
   res.json({ order: ordersWithItems([get('SELECT * FROM orders WHERE id = ?', [id])])[0] });
 });
 
-router.patch('/orders/:id', sameOriginOnly, (req, res) => {
+function updateOrder(req, res) {
   const id = Number(req.params.id);
   const order = get('SELECT * FROM orders WHERE id = ?', [id]);
   if (!order) return res.status(404).json({ error: 'Order not found.' });
@@ -568,13 +604,18 @@ router.patch('/orders/:id', sameOriginOnly, (req, res) => {
 
   tx(() => {
     if (status && status !== order.status) {
-      // Moving an order forward means the admin has seen it.
-      run('UPDATE orders SET status = ?, acknowledged_at = COALESCE(acknowledged_at, ?), updated_at = ? WHERE id = ?', [
-        status,
-        now(),
-        now(),
-        id,
-      ]);
+      // Moving an order forward means the admin has seen it. Single-admin mode
+      // assigns the owner rider automatically; the column already exists so a
+      // rider picker can be added later without touching the schema again.
+      run(
+        `UPDATE orders
+            SET status = ?,
+                acknowledged_at = COALESCE(acknowledged_at, ?),
+                rider_id = COALESCE(rider_id, (SELECT id FROM riders WHERE is_active = 1 ORDER BY id LIMIT 1)),
+                updated_at = ?
+          WHERE id = ?`,
+        [status, now(), now(), id],
+      );
       run('INSERT INTO order_events (order_id, status, note, created_at) VALUES (?, ?, ?, ?)', [
         id,
         status,
@@ -601,6 +642,45 @@ router.patch('/orders/:id', sameOriginOnly, (req, res) => {
   // so the tracking page changes the instant the status is saved.
   broadcast('order.updated', { order: updated }, updatedRow.customer_token || null);
   res.json({ order: updated });
+}
+
+router.patch('/orders/:id', sameOriginOnly, updateOrder);
+
+/* Rider quick actions used by the mobile rider panel. */
+router.post('/orders/:id/accept', sameOriginOnly, (req, res) => {
+  req.body = { ...(req.body || {}), status: 'ACCEPTED' };
+  return updateOrder(req, res);
+});
+
+router.post('/orders/:id/reject', sameOriginOnly, (req, res) => {
+  const reason = str(req.body?.reason).slice(0, 500);
+  req.body = { ...(req.body || {}), status: 'CANCELLED', admin_notes: reason || 'Rejected by the rider' };
+  return updateOrder(req, res);
+});
+
+/* ------------------------------------------------------------------ */
+/* Riders                                                             */
+/* ------------------------------------------------------------------ */
+
+/* Single admin/rider mode: the owner is the only rider. The table and the
+   order.rider_id column are already in place so multi-rider assignment can be
+   switched on later without a schema change. */
+router.get('/riders', (req, res) => {
+  const rows = all(
+    `SELECT r.*, a.username AS admin_username
+       FROM riders r LEFT JOIN admins a ON a.id = r.admin_id
+      ORDER BY r.is_active DESC, r.id`,
+  );
+  res.json({
+    mode: 'single',
+    riders: rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      phone: row.phone || '',
+      is_active: !!row.is_active,
+      admin_username: row.admin_username || '',
+    })),
+  });
 });
 
 /* ------------------------------------------------------------------ */
