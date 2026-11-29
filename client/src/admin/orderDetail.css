@@ -1,0 +1,247 @@
+.od-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(24, 18, 14, 0.5);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.od-sheet {
+  position: relative;
+  width: 100%;
+  max-width: 640px;
+  height: 96vh;
+  max-height: 96vh;
+  background: var(--surface, #fff);
+  border-radius: 20px 20px 0 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.28);
+  animation: od-rise 0.22s ease-out;
+}
+
+@keyframes od-rise {
+  from {
+    transform: translateY(24px);
+    opacity: 0.6;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.od-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line, #eee);
+  background: var(--surface, #fff);
+  flex: 0 0 auto;
+}
+
+.od-close {
+  width: 38px;
+  height: 38px;
+  flex: 0 0 auto;
+  border-radius: 12px;
+  border: 1px solid var(--line, #eee);
+  background: transparent;
+  color: var(--ink, #221a14);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.od-num {
+  font-size: 1.05rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+.od-scroll {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 12px 14px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.od-actions {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 8px;
+  padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--line, #eee);
+  background: var(--surface, #fff);
+}
+
+.od-actions .btn {
+  flex: 1 1 auto;
+  min-height: 46px;
+  justify-content: center;
+}
+
+.od-actions .btn-icon-only {
+  flex: 0 0 46px;
+  min-width: 46px;
+  padding: 0;
+}
+
+.od-block {
+  border: 1px solid var(--line, #eee);
+  border-radius: 14px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--surface, #fff);
+}
+
+.od-block-title {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-weight: 700;
+  color: var(--muted, #8a7f76);
+}
+
+.od-flow {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+
+.od-flow::-webkit-scrollbar {
+  display: none;
+}
+
+.od-step {
+  flex: 0 0 auto;
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 6px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line, #eee);
+  color: var(--muted, #8a7f76);
+  white-space: nowrap;
+}
+
+.od-step.done {
+  background: var(--primary, #ff6a13);
+  border-color: var(--primary, #ff6a13);
+  color: #fff;
+}
+
+.od-step.current {
+  border-color: var(--primary, #ff6a13);
+  color: var(--primary, #ff6a13);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary, #ff6a13) 18%, transparent);
+}
+
+.od-step.cancelled {
+  background: #c0392b;
+  border-color: #c0392b;
+  color: #fff;
+}
+
+.od-customer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.od-avatar {
+  width: 42px;
+  height: 42px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-weight: 800;
+  background: color-mix(in srgb, var(--primary, #ff6a13) 14%, transparent);
+  color: var(--primary, #ff6a13);
+}
+
+.od-quick {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.od-quick .btn {
+  flex-direction: column;
+  gap: 3px;
+  font-size: 0.66rem;
+  min-height: 52px;
+  padding: 6px 4px;
+  justify-content: center;
+  text-align: center;
+}
+
+.od-item {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 6px 0;
+  border-bottom: 1px dashed var(--line, #eee);
+}
+
+.od-item:last-child {
+  border-bottom: none;
+}
+
+.od-item .qty {
+  font-weight: 800;
+  color: var(--primary, #ff6a13);
+  min-width: 26px;
+}
+
+.od-pay {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.od-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.od-tl-row {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 0.8rem;
+}
+
+.od-tl-row .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--primary, #ff6a13);
+  flex: 0 0 auto;
+  transform: translateY(-1px);
+}
+
+@media (min-width: 720px) {
+  .od-backdrop {
+    align-items: center;
+  }
+
+  .od-sheet {
+    height: 92vh;
+    border-radius: 20px;
+  }
+}
