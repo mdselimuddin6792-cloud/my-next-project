@@ -25,6 +25,24 @@ const now = () => new Date().toISOString();
 const str = (value) => (value === null || value === undefined ? '' : String(value).trim());
 const bad = (res, message, status = 400) => res.status(status).json({ error: message });
 
+/*
+ * Any saved change to restaurants, food, categories, pricing or branding is
+ * pushed to every open customer screen at once, so the customer app shows the
+ * new price/menu/theme immediately instead of on the next poll.
+ */
+router.use((req, res, next) => {
+  if (!['POST', 'PATCH', 'PUT', 'DELETE'].includes(req.method)) return next();
+  if (!/^\/(restaurants|food|categories|settings)(\/|$)/.test(req.path)) return next();
+  const sendJson = res.json.bind(res);
+  res.json = (body) => {
+    if (res.statusCode < 400) {
+      broadcast('catalog.updated', { kind: req.path.split('/')[1], at: now() }, 'all');
+    }
+    return sendJson(body);
+  };
+  next();
+});
+
 function toBaisa(value) {
   if (value === null || value === undefined || value === '') return null;
   const number = Number(value);
@@ -577,8 +595,11 @@ router.patch('/orders/:id', sameOriginOnly, (req, res) => {
     }
   });
 
-  const updated = ordersWithItems([get('SELECT * FROM orders WHERE id = ?', [id])])[0];
-  broadcast('order.updated', { order: updated });
+  const updatedRow = get('SELECT * FROM orders WHERE id = ?', [id]);
+  const updated = ordersWithItems([updatedRow])[0];
+  // Admin panels get every order event; the customer gets only their own order,
+  // so the tracking page changes the instant the status is saved.
+  broadcast('order.updated', { order: updated }, updatedRow.customer_token || null);
   res.json({ order: updated });
 });
 

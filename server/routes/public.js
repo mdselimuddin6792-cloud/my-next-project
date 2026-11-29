@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import { all, get, run, tx } from '../db.js';
 import { isSecureRequest, parseCookies, rateLimit, sameOriginOnly } from '../auth.js';
 import { foodOut, orderOut, restaurantOut, settingsOut, omr } from '../serialize.js';
-import { broadcast } from '../events.js';
+import { broadcast, openEventStream } from '../events.js';
 import { PAYMENT_METHODS } from '../constants.js';
 import { cardPaymentsEnabled, createCheckoutSession, publicPaymentConfig, retrieveCheckoutSession } from '../payments.js';
 import { notifyNewOrder } from '../push.js';
@@ -385,6 +385,9 @@ router.post('/orders', rateLimit({ key: 'create-order', limit: 30, windowMs: 10 
   const payload = orderDetail(order);
   // Push the new order to every open admin panel (repeating alarm + banner).
   broadcast('order.created', { order: payload });
+  // And straight to this customer's open screens (My Orders / tracking), so the
+  // order appears there without waiting for a poll.
+  if (order.customer_token) broadcast('order.updated', { order: payload }, order.customer_token);
   // Background alert for admin devices whose dashboard is closed or signed out.
   // Fire-and-forget: a push problem must never fail the customer's order.
   notifyNewOrder({ ...payload, total_omr: payload.total }).catch(() => {});
@@ -447,6 +450,18 @@ router.get('/my/orders/:orderNumber', (req, res) => {
   ]);
   if (!order) return res.status(404).json({ error: 'Order not found.' });
   res.json({ order: orderDetail(order) });
+});
+
+/*
+ * Live stream for the customer app.
+ *
+ * A device with a session cookie subscribes with its own key and receives only
+ * its orders; without a cookie the stream still carries public menu/branding
+ * updates but never another customer's order.
+ */
+router.get('/events', (req, res) => {
+  const token = customerToken(req);
+  openEventStream(req, res, { key: token ? tokenHash(token) : `anon:${crypto.randomUUID()}` });
 });
 
 /* Reverse geocoding proxy (OpenStreetMap Nominatim, no API key required). */
