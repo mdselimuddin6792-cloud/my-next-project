@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api.js';
+import { useLiveEvents } from './live.js';
 
 const SettingsContext = createContext(null);
 
@@ -102,6 +103,11 @@ export function SettingsProvider({ children }) {
   useEffect(() => {
     applyTheme(settings);
   }, [settings]);
+
+  // Branding, delivery fee and open/closed arrive live from the admin panel.
+  useLiveEvents((event) => {
+    if (event.type === 'catalog.updated' && event.payload?.kind === 'settings') refresh();
+  });
 
   const value = useMemo(() => ({ settings, setSettings, refresh, loading, error }), [settings, refresh, loading, error]);
   return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>;

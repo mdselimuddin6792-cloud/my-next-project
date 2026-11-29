@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useLiveEvents } from '../live.js';
 import { Link, useNavigate } from 'react-router-dom';
 import Icon from '../components/Icon.jsx';
 import { api } from '../api.js';
@@ -31,6 +32,7 @@ export default function Home() {
   const [searchResults, setSearchResults] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -56,7 +58,15 @@ export default function Home() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [reload]);
+
+  // An admin price, menu or branding change is pushed here, so the home screen
+  // reloads at once instead of showing yesterday's price.
+  useLiveEvents((event) => {
+    if (event.type === 'catalog.updated' || event.type === 'reconnect') {
+      setReload((count) => count + 1);
+    }
+  });
 
   useEffect(() => {
     const term = query.trim();

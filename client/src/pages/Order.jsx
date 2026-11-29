@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useLiveEvents } from '../live.js';
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import Icon from '../components/Icon.jsx';
 import { api } from '../api.js';
@@ -76,9 +77,27 @@ export default function Order() {
     else setLoading(false);
   }, [orderNumber, phone, fetchOrder]);
 
+  // Live: the admin changing the status pushes it here instantly, so the
+  // customer never waits for a refresh. The timer is only a slow safety net.
+  useLiveEvents((event) => {
+    if (!orderNumber) return;
+    if (event.type === 'reconnect') {
+      fetchOrder(phone, true);
+      return;
+    }
+    if (event.type !== 'order.updated') return;
+    const updated = event.payload?.order;
+    if (updated && updated.order_number === orderNumber) {
+      setOrder(updated);
+      setError('');
+      return;
+    }
+    fetchOrder(phone, true);
+  });
+
   useEffect(() => {
     if (!orderNumber) return undefined;
-    const timer = window.setInterval(() => fetchOrder(phone, true), 15000);
+    const timer = window.setInterval(() => fetchOrder(phone, true), 60000);
     return () => window.clearInterval(timer);
   }, [orderNumber, phone, fetchOrder]);
 
