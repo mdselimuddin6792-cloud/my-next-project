@@ -50,6 +50,18 @@ export async function createApp({ seed = true } = {}) {
   app.use(express.json({ limit: '3mb' }));
 
   app.use('/api/admin', adminRoutes);
+
+  // Menu, settings and search answers are revalidated instead of re-downloaded:
+  // Express already sends an ETag, so a repeat visit costs a cheap 304.
+  app.use('/api', (req, res, next) => {
+    if (
+      req.method === 'GET' &&
+      /^\/(settings|home|categories|restaurants|featured|offers|search|payment-config)(\/|$)/.test(req.path)
+    ) {
+      res.set('Cache-Control', 'private, no-cache');
+    }
+    next();
+  });
   app.use('/api', publicRoutes);
   app.use('/api', (req, res) => res.status(404).json({ error: 'Endpoint not found.' }));
 

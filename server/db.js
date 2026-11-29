@@ -250,6 +250,19 @@ function migrate() {
   db.run('CREATE INDEX IF NOT EXISTS idx_orders_customer_token ON orders(customer_token)');
   db.run('CREATE INDEX IF NOT EXISTS idx_orders_acknowledged ON orders(acknowledged_at)');
   db.run('CREATE INDEX IF NOT EXISTS idx_orders_payment ON orders(payment_status)');
+  // Keep the busiest reads fast on a phone: order details, the timeline and
+  // per-restaurant menus no longer scan whole tables.
+  for (const sql of [
+    'CREATE INDEX IF NOT EXISTS idx_order_events_order ON order_events(order_id)',
+    'CREATE INDEX IF NOT EXISTS idx_food_items_restaurant ON food_items(restaurant_id)',
+    'CREATE INDEX IF NOT EXISTS idx_food_items_category ON food_items(category_id)',
+  ]) {
+    try {
+      db.run(sql);
+    } catch {
+      /* an older schema without that column keeps its existing indexes */
+    }
+  }
 }
 
 export function isReady() {
